@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """DRAM-v's AMG flags, is_transposon and auxiliary_score, as a DRAM after_combine Hook.
 
-Run by DRAM as `amg_flags.py IN OUT DATA_DIR VOG_ANNOTATIONS FASTA_DIR [GENOMAD_DIR]`,
+Run by DRAM as `amg_flags.py IN OUT DATA_DIR VOG_ANNOTATIONS [GENOMAD_DIR]`,
 where IN holds
 raw-annotations.tsv. Writes OUT/raw-annotations.tsv with three columns added:
 
@@ -154,23 +154,6 @@ def viral_vogs(vog_annotations):
     return {str(v) for v in viral[name].drop_nulls()}
 
 
-def contig_lengths(fasta_dir):
-    """{contig: length} over every FASTA in fasta_dir."""
-    lengths = {}
-    for fasta in sorted(Path(fasta_dir).iterdir()):
-        if fasta.is_dir():
-            continue
-        name = None
-        with open(fasta) as handle:
-            for line in handle:
-                if line.startswith(">"):
-                    name = line[1:].split()[0]
-                    lengths[name] = 0
-                elif name is not None:
-                    lengths[name] += len(line.strip())
-    return lengths
-
-
 def genomad_categories(genomad_dir):
     """{gene: VirSorter category} from geNomad's <sample>_genes.tsv files.
 
@@ -229,13 +212,12 @@ def auxiliary_scores(genes, categories):
     return scores
 
 
-def flags(annotations, data_dir, vog_annotations, fasta_dir, genomad_dir):
+def flags(annotations, data_dir, vog_annotations, genomad_dir):
     """raw-annotations.tsv with is_transposon, amg_flags and auxiliary_score added."""
     data = Path(data_dir)
     amgs, verified, essential = amg_ids(data / "amg_database.tsv")
     metabolic = read_ids(data / "potential_amg.tsv")
     viral = viral_vogs(vog_annotations)
-    lengths = contig_lengths(fasta_dir)
     categories = genomad_categories(genomad_dir) if genomad_dir else {}
 
     # DRAM names a gene <contig>_<number>, and raw-annotations.tsv has no contig column.
@@ -262,12 +244,11 @@ def flags(annotations, data_dir, vog_annotations, fasta_dir, genomad_dir):
     # T: a transposon anywhere on the contig. F: within LENGTH_FROM_END of either end.
     df = df.with_columns(
         _T=pl.col("is_transposon").any().over("_contig"),
-        _length=pl.col("_contig").replace_strict(lengths, default=None, return_dtype=pl.Int64),
     )
     df = df.with_columns(
         _F=(
             (pl.col("start_position") < LENGTH_FROM_END)
-            | (pl.col("stop_position") > pl.col("_length") - LENGTH_FROM_END)
+            | (pl.col("stop_position") > pl.col("scaffold_length") - LENGTH_FROM_END)
         ).fill_null(False)
     )
     # B: three metabolic genes in a row on a contig, all three flagged.
@@ -302,15 +283,18 @@ def flags(annotations, data_dir, vog_annotations, fasta_dir, genomad_dir):
     return df.drop([c for c in df.columns if c.startswith("_")])
 
 
-def main(in_dir, out_dir, data_dir, vog_annotations, fasta_dir, genomad_dir=None):
+def main(in_dir, out_dir, data_dir, vog_annotations, genomad_dir=None):
     annotations = pl.read_csv(
         Path(in_dir) / "raw-annotations.tsv", separator="\t", infer_schema_length=10_000
     )
-    out = flags(annotations, data_dir, vog_annotations, fasta_dir, genomad_dir)
+    if "scaffold_length" not in annotations.columns:
+        sys.exit("raw-annotations.tsv has no scaffold_length, which the F flag needs: "
+                 "run DRAM with --annotate and --input_fasta.")
+    out = flags(annotations, data_dir, vog_annotations, genomad_dir)
     out.write_csv(Path(out_dir) / "raw-annotations.tsv", separator="\t")
 
 
 if __name__ == "__main__":
-    if not 5 <= len(sys.argv) - 1 <= 6:
-        sys.exit(f"usage: {sys.argv[0]} IN OUT DATA_DIR VOG_ANNOTATIONS FASTA_DIR [GENOMAD_DIR]")
+    if not 4 <= len(sys.argv) - 1 <= 5:
+        sys.exit(f"usage: {sys.argv[0]} IN OUT DATA_DIR VOG_ANNOTATIONS [GENOMAD_DIR]")
     main(*sys.argv[1:])

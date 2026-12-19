@@ -35,7 +35,7 @@ def run(tmp_path, genomad):
     command = [
         sys.executable, str(ROOT / "bin" / "amg_flags.py"),
         str(DATA / "annotations"), str(out), str(ROOT / "data"),
-        str(DATA / "vog_annotations.tsv.gz"), str(DATA / "fastas"),
+        str(DATA / "vog_annotations.tsv.gz"),
     ]
     if genomad:
         command.append(str(DATA / "genomad"))

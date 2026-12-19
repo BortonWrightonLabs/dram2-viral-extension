@@ -35,7 +35,6 @@ One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds three colum
 nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
     --input_fasta /path/to/contigs --outdir out --annotate \
     --dramv_dir /path/to/dram-v-extension \
-    --dramv_fastas /path/to/contigs \
     --dramv_vog_annotations /path/to/vog_annotations_latest.tsv.gz \
     --dramv_genomad /path/to/genomad_gene_tables
 ```
@@ -43,11 +42,12 @@ nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
 | Option | Why |
 | --- | --- |
 | `--dramv_dir` | This folder. Nextflow gives a config file no way to find its own folder |
-| `--dramv_fastas` | The contig FASTAs. The `F` flag needs contig lengths, which the annotations don't carry |
 | `--dramv_vog_annotations` | VOGdb's `vog_annotations_latest.tsv.gz`, for the `V` flag. Not shipped here: a stale copy would quietly drop `V` flags |
 | `--dramv_genomad` | Optional: a folder of geNomad `<sample>_genes.tsv`. Without it every gene scores 5, as DRAM v1 does without VirSorter |
 
-`dramv.config` also sets `--gene_caller pyrodigal_gv` and the viral databases.
+`dramv.config` also sets `--gene_caller pyrodigal_gv` and the viral databases. The `F` flag
+reads contig lengths from `raw-annotations.tsv`'s `scaffold_length`, which DRAM writes with
+`--annotate` and `--input_fasta`.
 
 If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 `<contig>_<number>`, and the adapter matches geNomad's gene ids against those names.
