@@ -1,0 +1,83 @@
+# DRAM-v as a DRAM Extension
+
+DRAM-v's per-gene AMG flags, `is_transposon` and `auxiliary_score`, as an Extension of
+[DRAM](https://github.com/BortonWrightonLabs/DRAM): a config file and one script, with no
+fork of DRAM and no changes to it.
+
+A **proof of concept**, not a maintained tool. It exists to show that DRAM-v's work fits
+DRAM's extension points, so it can live and be developed outside the pipeline.
+
+## Credit
+
+The flag and score semantics are DRAM v1's
+(`mag_annotator/annotate_vgfs.py`, commit `6cd68f9`), by way of **[tpall](https://github.com/tpall)'s
+DRAM2-v** ([release `dram2v-1.0`](https://github.com/tpall/DRAM/releases/tag/dram2v-1.0),
+offered upstream in [DRAM#520](https://github.com/BortonWrightonLabs/DRAM/issues/520)), which this
+Extension's script is trimmed from. DRAM2-v added the `N` flag, after
+[Martin et al. 2025](https://doi.org/10.1038/s41564-025-02095-4), and the geNomad adapter
+that lets `auxiliary_score` work without VirSorter. GPL-3.0, as DRAM and DRAM2-v are.
+
+## What it does
+
+One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds three columns:
+
+| Column | What it holds |
+| --- | --- |
+| `is_transposon` | The gene's Pfam hits are transposon families |
+| `amg_flags` | `M` metabolic, `K` a reported AMG, `E` experimentally verified, `V` a viral replication or structure VOG, `A` a cell-entry CAZy, `P` a viral peptidase, `T` a transposon on the contig, `F` within 5 kb of a contig end, `B` three metabolic genes in a row, `N` an essential viral function |
+| `auxiliary_score` | 1-5: how confidently the gene sits in viral sequence, from what flanks it |
+
+`N` is informational: it doesn't imply `M`, and nothing here filters on it.
+
+## Running it
+
+```bash
+nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
+    --input_fasta /path/to/contigs --outdir out --annotate \
+    --dramv_dir /path/to/dram-v-extension \
+    --dramv_fastas /path/to/contigs \
+    --dramv_vog_annotations /path/to/vog_annotations_latest.tsv.gz \
+    --dramv_genomad /path/to/genomad_gene_tables
+```
+
+| Option | Why |
+| --- | --- |
+| `--dramv_dir` | This folder. Nextflow gives a config file no way to find its own folder |
+| `--dramv_fastas` | The contig FASTAs. The `F` flag needs contig lengths, which the annotations don't carry |
+| `--dramv_vog_annotations` | VOGdb's `vog_annotations_latest.tsv.gz`, for the `V` flag. Not shipped here: a stale copy would quietly drop `V` flags |
+| `--dramv_genomad` | Optional: a folder of geNomad `<sample>_genes.tsv`. Without it every gene scores 5, as DRAM v1 does without VirSorter |
+
+`dramv.config` also sets `--gene_caller pyrodigal_gv` and the viral databases.
+
+If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
+`<contig>_<number>`, and the adapter matches geNomad's gene ids against those names.
+
+## This Extension's data
+
+- `data/amg_database.tsv`: DRAM v1's AMG database with DRAM2-v's `essential_viral_function` column.
+- `data/potential_amg.tsv`: the gene ids DRAM v1's distill sheets marked `potential_amg`,
+  which the `M` flag matches. DRAM's own rule sheets no longer carry that column, so the
+  list lives here, and has to be updated here.
+
+## Tests
+
+```bash
+pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
+```
+
+Three tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
+and the scores are checked with and without geNomad input.
+
+`tests/data/NC_001422.fasta` (phiX174) and `tests/data/vog_annotations.tsv.gz` (5 rows) are
+there for an end-to-end run through DRAM, which checks the plumbing, not the biology:
+phiX174 has no AMGs and the VOG file is a stub.
+
+## Not done
+
+- No VirSorter `affi-contigs.tab` reader. DRAM v1's only input; this reads geNomad, as DRAM2-v does.
+- The geNomad adapter has no provirus offset join and no sample-prefix catalog mode. DRAM2-v has both.
+- No `amg_summary.tsv`, `vMAG_stats.tsv` or `product.html`. Those would be the Extension's own
+  rule sheets, which needs DRAM to pass custom rule functions.
+- The `T` flag needs Pfam, which DRAM has turned off until its profile database is rebuilt.
+- DRAM's E-value cut-offs are kept, where DRAM2-v uses a bit-score floor of 10 for every HMM
+  database. VOG hits, and so `V` flags, will be fewer here than in DRAM2-v's published results.

@@ -1,0 +1,4 @@
+gene	start	end	virus_hallmark	marker
+viral_01_contig_0001_2	901	1701	1	NA
+viral_01_contig_0001_11	9001	9801	1	NA
+viral_01_contig_0001_6	4501	5301	0	VOG0001.vv
