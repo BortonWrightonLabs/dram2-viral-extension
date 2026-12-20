@@ -56,8 +56,9 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 
 - `data/amg_database.tsv`: DRAM v1's AMG database with DRAM2-v's `essential_viral_function` column.
 - `data/potential_amg.tsv`: the gene ids DRAM v1's distill sheets marked `potential_amg`,
-  which the `M` flag matches. DRAM's own rule sheets no longer carry that column, so the
-  list lives here, and has to be updated here.
+  which the `M` flag matches, with each id's sheet and module from DRAM v1.5's
+  `genome_summary_form.tsv`, which `product.html` uses as its categories and functions. DRAM's
+  own rule sheets no longer carry that column, so the list lives here, and has to be updated here.
 
 ## Tests
 
@@ -65,9 +66,10 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
 ```
 
-Five tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
-the scores are checked with and without geNomad input, and `amg_summary.tsv` and
-`vMAG_stats.tsv` are checked on the fixture and on a variant with two potential AMGs.
+Seven tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
+the scores are checked with and without geNomad input, and `amg_summary.tsv`,
+`vMAG_stats.tsv` and `product.html` are checked on the fixture and on a variant with two
+potential AMGs.
 
 `tests/data/NC_001422.fasta` (phiX174) and `tests/data/vog_annotations.tsv.gz` (5 rows) are
 there for an end-to-end run through DRAM, which checks the plumbing, not the biology:
@@ -77,9 +79,10 @@ phiX174 has no AMGs and the VOG file is a stub.
 
 - No VirSorter `affi-contigs.tab` reader. DRAM v1's only input; this reads geNomad, as DRAM2-v does.
 - The geNomad adapter has no provirus offset join and no sample-prefix catalog mode. DRAM2-v has both.
-- No `product.html` (DRAM v1's AMG heatmap). `amg_summary.tsv` and `vMAG_stats.tsv` are
-  published under `HOOKS/after_combine/amg_flags/`; `vMAG_stats.tsv` lacks v1's VirSorter
-  category, circular and prophage columns, which v1 read from VirSorter's contig names.
+- `amg_summary.tsv`, `vMAG_stats.tsv` and `product.html` are published under
+  `HOOKS/after_combine/amg_flags/`. `vMAG_stats.tsv` lacks v1's VirSorter category, circular
+  and prophage columns, which v1 read from VirSorter's contig names. `product.html` is a plain
+  HTML table, not v1's Altair chart: DRAM's Hook container promises no plotting library.
 - The `T` flag needs DRAM's Pfam search, which DRAM re-enables in BortonWrightonLabs/DRAM#606.
   It reads only each gene's best Pfam hit, which is all DRAM keeps in `raw-annotations.tsv`: a
   transposase domain that isn't a gene's best hit is missed.

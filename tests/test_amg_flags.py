@@ -82,14 +82,11 @@ def test_vmag_stats_of_the_fixture(tmp_path):
     assert float(contig["Possible Non-Viral Contig"]) == pytest.approx(1 / 12)
 
 
-def test_potential_amgs(tmp_path):
-    # No transposon, so no T; gene 5 loses its KO, so no B; gene 4 gets an amg_database KO;
-    # gene 6 is on the other strand. With geNomad, genes 3 and 4 then score 1.
+def run_variant(tmp_path, edits):
+    """Run the Hook, with geNomad, on the fixture with `edits` ({gene number: {column: value}})."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         fields, rows = reader.fieldnames, list(reader)
-    edits = {4: {"kofam_id": "K00616"}, 5: {"kofam_id": ""}, 6: {"strandedness": "-1"},
-             7: {"pfam_id": ""}}
     for row in rows:
         row.update(edits.get(gene_number(row), {}))
     annotations = tmp_path / "IN"
@@ -104,6 +101,17 @@ def test_potential_amgs(tmp_path):
         sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(annotations), str(out),
         str(ROOT / "data"), str(DATA / "vog_annotations.tsv.gz"), str(DATA / "genomad"),
     ], check=True)
+    return out
+
+
+# No transposon, so no T; gene 5 loses its KO, so no B; gene 4 gets an amg_database KO;
+# gene 6 is on the other strand. With geNomad, genes 3 and 4 then score 1.
+TWO_AMGS = {4: {"kofam_id": "K00616"}, 5: {"kofam_id": ""}, 6: {"strandedness": "-1"},
+            7: {"pfam_id": ""}}
+
+
+def test_potential_amgs(tmp_path):
+    out = run_variant(tmp_path, TWO_AMGS)
 
     summary = extras(out, "amg_summary.tsv")
     # Gene 3's KO is only in potential_amg.tsv: one row, no amg_database entry.
@@ -113,3 +121,17 @@ def test_potential_amgs(tmp_path):
     assert contig["potential AMG count"] == "2"
     assert contig["Strand switches"] == "2"
     assert contig["Transposase present"] == "false"
+
+
+def test_product_html(tmp_path):
+    out = run_variant(tmp_path, TWO_AMGS)
+    page = (out / "extras" / "product.html").read_text()
+    assert "<th>viral_01_contig_0001</th><td class=\"n\">2</td>" in page
+    # K00370 (nitrate reductase) and K00616 (transaldolase): their v1 sheets and modules
+    assert "Energy" in page and "carbon utilization" in page
+    assert "AMG genes: viral_01_contig_0001_4" in page
+
+
+def test_product_html_without_potential_amgs(tmp_path):
+    run(tmp_path, genomad=False)
+    assert "No potential AMGs." in (tmp_path / "OUT" / "extras" / "product.html").read_text()
