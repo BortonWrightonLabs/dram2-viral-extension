@@ -14,7 +14,15 @@ The flag and score semantics are DRAM v1's (mag_annotator/annotate_vgfs.py, comm
 added the N flag (amg_database.tsv rows with essential_viral_function=TRUE, after
 Martin et al. 2025, doi:10.1038/s41564-025-02095-4) and the geNomad adapter.
 
-N is informational: it doesn't imply M and no filter here reads it.
+N is informational: it doesn't imply M.
+
+Also writes, for DRAM to publish under HOOKS/after_combine/amg_flags/:
+
+  extras/amg_summary.tsv  each potential AMG (POTENTIAL_AMG below), one row per
+                          amg_database.tsv entry its ids match
+  extras/vMAG_stats.tsv   per contig: DRAM v1's vMAG_stats.tsv, without its VirSorter
+                          category, circular and prophage columns, which v1 read from
+                          VirSorter's contig names
 """
 
 import re
@@ -84,6 +92,23 @@ V_CATEGORIES = ("Xr", "Xs")
 HALLMARK = frozenset({"0", "3"})
 VIRAL_LIKE = frozenset({"1", "4"})
 
+# DRAM-v's names for VOGdb's functional categories (DRAM v1's VOGDB_TYPE_NAMES).
+VOG_CATEGORY_NAMES = {
+    "Xr": "Viral replication genes", "Xs": "Viral structure genes",
+    "Xh": "Viral genes with host benefits", "Xp": "Viral genes with viral benefits",
+    "Xu": "Viral genes with unknown function", "Xx": "Viral hypothetical genes",
+}
+
+# A potential AMG: metabolic, and not a cell-entry CAZy, viral peptidase, transposon
+# contig or essential viral function, with an auxiliary score of at most 3 (DRAM2-v's
+# --amg_only; DRAM v1's default maximum score).
+MAX_AUXILIARY_SCORE = 3
+POTENTIAL_AMG = (
+    pl.col("amg_flags").str.contains("M")
+    & ~pl.col("amg_flags").str.contains("[APTN]")
+    & (pl.col("auxiliary_score") <= MAX_AUXILIARY_SCORE)
+)
+
 LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
 
 # Columns holding the ids the flags match: every database's hits, not the gene itself.
@@ -144,14 +169,21 @@ def amg_ids(amg_database):
     return ids(table), flagged("verified"), flagged("essential_viral_function")
 
 
-def viral_vogs(vog_annotations):
-    """VOG ids whose functional category is Xr or Xs."""
+def vog_categories(vog_annotations):
+    """{VOG id: its functional category cell, e.g. 'Xr' or 'XrXs'}."""
     table = pl.read_csv(vog_annotations, separator="\t", infer_schema_length=10_000)
     name, category = table.columns[0], table.columns[3]
-    viral = table.filter(
-        pl.any_horizontal([pl.col(category).cast(pl.Utf8).str.contains(c) for c in V_CATEGORIES])
-    )
-    return {str(v) for v in viral[name].drop_nulls()}
+    return {
+        str(v): str(c) for v, c in table.select(name, category).drop_nulls().iter_rows()
+    }
+
+
+def viral_vogs(vog_annotations):
+    """VOG ids whose functional category is Xr or Xs."""
+    return {
+        v for v, c in vog_categories(vog_annotations).items()
+        if any(code in c for code in V_CATEGORIES)
+    }
 
 
 def genomad_categories(genomad_dir):
@@ -283,6 +315,71 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
     return df.drop([c for c in df.columns if c.startswith("_")])
 
 
+def amg_summary(df, amg_database):
+    """Each potential AMG, one row per amg_database.tsv entry its ids match."""
+    table = pl.read_csv(amg_database, separator="\t", infer_schema_length=10_000)
+    entries = (
+        table.unpivot(index=[c for c in table.columns if c not in ("KO", "EC", "PFAM")],
+                      on=["KO", "EC", "PFAM"], value_name="gene_id")
+        .drop("variable")
+        .with_columns(pl.col("gene_id").cast(pl.Utf8).str.split(";"))
+        .explode("gene_id")
+        .with_columns(pl.col("gene_id").str.strip_chars())
+        .filter(pl.col("gene_id") != "")
+        .rename({"gene": "gene_description"})
+    )
+    amgs = (
+        gene_ids(df.filter(POTENTIAL_AMG))
+        .select("query_id", "input_fasta",
+                pl.col("query_id").str.replace(r"_\d+$", "").alias("contig"),
+                "auxiliary_score", "amg_flags",
+                pl.col("_ids").alias("gene_id"))
+        .explode("gene_id")
+    )
+    # A gene M-flagged only by potential_amg.tsv matches no entry; keep it, with no gene_id.
+    matched = amgs.join(entries, on="gene_id", how="inner")
+    unmatched = (
+        amgs.filter(~pl.col("query_id").is_in(matched["query_id"].implode()))
+        .unique("query_id", maintain_order=True)
+        .with_columns(pl.lit(None, dtype=pl.Utf8).alias("gene_id"))
+    )
+    return pl.concat([matched, unmatched], how="diagonal").sort("query_id", "gene_id")
+
+
+def vmag_stats(df, categories):
+    """Per contig: gene count, strand switches, potential AMGs, transposase, VOG categories.
+
+    VOGdb runs a VOG's categories together (XhXrXs). A gene's category is the first code of
+    its first VOG (sorted), as v1 took the first; a gene with no VOG counts as Xx. 'Possible Non-Viral Contig' is the share
+    of the contig's genes in Xh, as v1 computes it.
+    """
+    genes = (
+        gene_ids(df)
+        .with_columns(
+            pl.col("query_id").str.replace(r"_\d+$", "").alias("contig"),
+            pl.col("_ids").list.eval(pl.element().replace_strict(categories, default=None))
+            .list.drop_nulls().list.sort().list.first().str.slice(0, 2)
+            .fill_null("Xx").alias("vog_category"),
+            POTENTIAL_AMG.alias("potential_amg"),
+        )
+        .sort("contig", "start_position")
+    )
+    stats = genes.group_by("contig", maintain_order=True).agg(
+        pl.col("input_fasta").first(),
+        pl.len().alias("Gene count"),
+        (pl.col("strandedness") != pl.col("strandedness").shift(1)).sum().alias("Strand switches"),
+        pl.col("potential_amg").sum().alias("potential AMG count"),
+        pl.col("is_transposon").any().alias("Transposase present"),
+        (pl.col("vog_category") == "Xh").mean().alias("Possible Non-Viral Contig"),
+    )
+    counts = (
+        genes.group_by("contig", "vog_category").len()
+        .with_columns(pl.col("vog_category").replace_strict(VOG_CATEGORY_NAMES, default=pl.col("vog_category")))
+        .pivot(on="vog_category", index="contig", values="len")
+    )
+    return stats.join(counts, on="contig", how="left", maintain_order="left").fill_null(0)
+
+
 def main(in_dir, out_dir, data_dir, vog_annotations, genomad_dir=None):
     annotations = pl.read_csv(
         Path(in_dir) / "raw-annotations.tsv", separator="\t", infer_schema_length=10_000
@@ -292,6 +389,12 @@ def main(in_dir, out_dir, data_dir, vog_annotations, genomad_dir=None):
                  "run DRAM with --annotate and --input_fasta.")
     out = flags(annotations, data_dir, vog_annotations, genomad_dir)
     out.write_csv(Path(out_dir) / "raw-annotations.tsv", separator="\t")
+    extras = Path(out_dir) / "extras"
+    extras.mkdir(exist_ok=True)
+    amg_summary(out, Path(data_dir) / "amg_database.tsv").write_csv(
+        extras / "amg_summary.tsv", separator="\t")
+    vmag_stats(out, vog_categories(vog_annotations)).write_csv(
+        extras / "vMAG_stats.tsv", separator="\t")
 
 
 if __name__ == "__main__":

@@ -65,8 +65,9 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
 ```
 
-Three tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
-and the scores are checked with and without geNomad input.
+Five tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
+the scores are checked with and without geNomad input, and `amg_summary.tsv` and
+`vMAG_stats.tsv` are checked on the fixture and on a variant with two potential AMGs.
 
 `tests/data/NC_001422.fasta` (phiX174) and `tests/data/vog_annotations.tsv.gz` (5 rows) are
 there for an end-to-end run through DRAM, which checks the plumbing, not the biology:
@@ -76,7 +77,9 @@ phiX174 has no AMGs and the VOG file is a stub.
 
 - No VirSorter `affi-contigs.tab` reader. DRAM v1's only input; this reads geNomad, as DRAM2-v does.
 - The geNomad adapter has no provirus offset join and no sample-prefix catalog mode. DRAM2-v has both.
-- No `amg_summary.tsv`, `vMAG_stats.tsv` or `product.html` yet.
+- No `product.html` (DRAM v1's AMG heatmap). `amg_summary.tsv` and `vMAG_stats.tsv` are
+  published under `HOOKS/after_combine/amg_flags/`; `vMAG_stats.tsv` lacks v1's VirSorter
+  category, circular and prophage columns, which v1 read from VirSorter's contig names.
 - The `T` flag needs Pfam hits, and DRAM ignores `pfam` in `--anno_dbs` until its Pfam database
   is rebuilt. Until then, give a Pfam MMseqs2 profile database as a custom database, named so
   its file ends in `.mmsdb`: `--custom_mmseqs_dbs /dbs/pfam39.mmsdb --anno_dbs vog,pfam39,...`.

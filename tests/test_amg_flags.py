@@ -61,3 +61,55 @@ def test_keeps_the_columns_dram_needs(tmp_path):
     assert rows[0]["input_fasta"] == "viral_01"
     transposons = {gene_number(r) for r in rows if r["is_transposon"] == "true"}
     assert transposons == {7}
+
+
+def extras(out, name):
+    with open(out / "extras" / name) as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
+def test_vmag_stats_of_the_fixture(tmp_path):
+    run(tmp_path, genomad=False)
+    (contig,) = extras(tmp_path / "OUT", "vMAG_stats.tsv")
+    assert contig["contig"] == "viral_01_contig_0001"
+    assert contig["Gene count"] == "12"
+    assert contig["Strand switches"] == "0"
+    assert contig["potential AMG count"] == "0"  # every gene is on a transposon contig
+    assert contig["Transposase present"] == "true"
+    # Gene 10's VOG is XhXrXs: its first code, Xh, counts; the other 11 have no VOG.
+    assert contig["Viral genes with host benefits"] == "1"
+    assert contig["Viral hypothetical genes"] == "11"
+    assert float(contig["Possible Non-Viral Contig"]) == pytest.approx(1 / 12)
+
+
+def test_potential_amgs(tmp_path):
+    # No transposon, so no T; gene 5 loses its KO, so no B; gene 4 gets an amg_database KO;
+    # gene 6 is on the other strand. With geNomad, genes 3 and 4 then score 1.
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        fields, rows = reader.fieldnames, list(reader)
+    edits = {4: {"kofam_id": "K00616"}, 5: {"kofam_id": ""}, 6: {"strandedness": "-1"},
+             7: {"pfam_id": ""}}
+    for row in rows:
+        row.update(edits.get(gene_number(row), {}))
+    annotations = tmp_path / "IN"
+    annotations.mkdir()
+    with open(annotations / "raw-annotations.tsv", "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fields, delimiter="\t")
+        writer.writeheader()
+        writer.writerows(rows)
+    out = tmp_path / "OUT"
+    out.mkdir()
+    subprocess.run([
+        sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(annotations), str(out),
+        str(ROOT / "data"), str(DATA / "vog_annotations.tsv.gz"), str(DATA / "genomad"),
+    ], check=True)
+
+    summary = extras(out, "amg_summary.tsv")
+    # Gene 3's KO is only in potential_amg.tsv: one row, no amg_database entry.
+    assert [(gene_number(r), r["gene_id"]) for r in summary] == [(3, ""), (4, "K00616")]
+    assert summary[1]["gene_description"] == "talC; transaldolase"
+    (contig,) = extras(out, "vMAG_stats.tsv")
+    assert contig["potential AMG count"] == "2"
+    assert contig["Strand switches"] == "2"
+    assert contig["Transposase present"] == "false"
