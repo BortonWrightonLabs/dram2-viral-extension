@@ -80,9 +80,8 @@ phiX174 has no AMGs and the VOG file is a stub.
 - No `product.html` (DRAM v1's AMG heatmap). `amg_summary.tsv` and `vMAG_stats.tsv` are
   published under `HOOKS/after_combine/amg_flags/`; `vMAG_stats.tsv` lacks v1's VirSorter
   category, circular and prophage columns, which v1 read from VirSorter's contig names.
-- The `T` flag needs Pfam hits, and DRAM ignores `pfam` in `--anno_dbs` until its Pfam database
-  is rebuilt. Until then, give a Pfam MMseqs2 profile database as a custom database, named so
-  its file ends in `.mmsdb`: `--custom_mmseqs_dbs /dbs/pfam39.mmsdb --anno_dbs vog,pfam39,...`.
-  The Hook reads Pfam ids from any `*_id` column.
+- The `T` flag needs DRAM's Pfam search, which DRAM re-enables in BortonWrightonLabs/DRAM#606.
+  It reads only each gene's best Pfam hit, which is all DRAM keeps in `raw-annotations.tsv`: a
+  transposase domain that isn't a gene's best hit is missed.
 - DRAM's E-value cut-offs are kept, where DRAM2-v uses a bit-score floor of 10 for every HMM
   database. VOG hits, and so `V` flags, will be fewer here than in DRAM2-v's published results.
