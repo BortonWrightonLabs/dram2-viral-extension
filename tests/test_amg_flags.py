@@ -133,3 +133,10 @@ def test_the_columns_refine_reads(tmp_path):
     assert {gene_number(r): r["amg_id"] for r in rows if r["amg_id"]} == {
         3: "K00370", 4: "K00616"
     }
+
+
+def test_a_gene_with_several_kos_is_matched_by_each(tmp_path):
+    """DRAM writes a gene's several KOs as K1/K2 in kofam_id; each one must match."""
+    out = run_variant(tmp_path, {**TWO_AMGS, 4: {"kofam_id": "K02031/K00616"}})
+    summary = extras(out, "amg_summary.tsv")
+    assert [(gene_number(r), r["gene_id"]) for r in summary] == [(3, ""), (4, "K00616")]

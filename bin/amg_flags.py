@@ -134,6 +134,7 @@ def gene_ids(annotations):
     split = (
         pl.concat_str([pl.col(c).cast(pl.Utf8).fill_null("") for c in columns], separator=";")
         .str.replace_all(r"[\[\]]", "")  # pfam_hits writes "description [PF02662.19]"
+        .str.replace_all(r"[/,]", ";")  # several hits: kegg_id/kofam_id "K1/K2", ko_id and methyl_id "a,b"
         .str.split(";")
     )
     return annotations.with_columns(
