@@ -130,6 +130,6 @@ def test_the_columns_refine_reads(tmp_path):
     # --fasta_column needs contigs unique across genomes; the fixture's already has its genome
     assert {r["contig"] for r in rows} == {"viral_01_contig_0001"}
     # Only a potential AMG's ids, so the heatmap's rules count only those genes
-    assert {gene_number(r): r["amg_genes"] for r in rows if r["amg_genes"]} == {
+    assert {gene_number(r): r["amg_id"] for r in rows if r["amg_id"]} == {
         3: "K00370", 4: "K00616"
     }

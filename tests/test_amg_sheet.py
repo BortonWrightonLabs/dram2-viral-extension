@@ -20,3 +20,14 @@ def test_the_committed_sheet_matches_potential_amg_tsv(tmp_path):
 def test_every_rule_has_a_unique_name():
     names = [r["name"] for r in make_amg_sheet.sheet(ROOT / "data" / "potential_amg.tsv")]
     assert len(names) == len(set(names)) and all(names)
+
+
+def test_refine_splits_the_column_every_rule_reads():
+    """dramv.config's --split_column must name the Hook's column, or no rule matches a
+    gene with several ids."""
+    import re
+
+    [column] = re.findall(r"--split_column (\w+)=';'", (ROOT / "dramv.config").read_text())
+    rules = [r["rule"] for r in make_amg_sheet.sheet(ROOT / "data" / "potential_amg.tsv")]
+    assert all(r.startswith(f"{column}@[") for r in rules)
+    assert f"{column}=pl.when(POTENTIAL_AMG)" in (ROOT / "bin" / "amg_flags.py").read_text()

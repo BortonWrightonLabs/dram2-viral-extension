@@ -48,7 +48,9 @@ nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
 `--visualize` is what draws the AMG heatmap; leave it out for the annotation columns alone.
 `dramv.config` also sets `--gene_caller pyrodigal_gv`, the viral databases, and the Refine
 options behind the heatmap (`--fasta_column contig`, `--viz_custom`, `--ecos none`,
-`--topics none`), so Refine reports per viral contig and draws no other sheet. The `F` flag
+`--topics none`), so Refine reports per viral contig and draws no other sheet. It sets
+`ext.args` on `REFINE` to `--split_column amg_id=';'`; a config of yours that sets `REFINE`'s
+`ext.args` replaces it, so keep that option in yours. The `F` flag
 reads contig lengths from `raw-annotations.tsv`'s `scaffold_length`, which DRAM writes with
 `--annotate` and `--input_fasta`.
 
@@ -90,9 +92,7 @@ phiX174 has no AMGs and the VOG file is a stub.
   from VirSorter's contig names.
 - DRAM v1's `product.html` is DRAM's own heatmap here, at
   `VISUALIZE/amg_heatmap/heatmap_genome_presence_coverage.html` with `--visualize`, so the file
-  name differs from v1's. Its cells name no genes: DRAM's rules look a gene id up in every
-  annotation column, so the rules match the Hook's `amg_genes` column as text instead, and
-  `gene_ids_present` stays empty. `amg_summary.tsv` has each potential AMG and its ids.
+  name differs from v1's.
 - The `T` flag needs DRAM's Pfam search, which DRAM re-enables in BortonWrightonLabs/DRAM#606.
   It reads only each gene's best Pfam hit, which is all DRAM keeps in `raw-annotations.tsv`: a
   transposase domain that isn't a gene's best hit is missed.

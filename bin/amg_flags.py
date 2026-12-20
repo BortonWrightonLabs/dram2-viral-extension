@@ -27,7 +27,7 @@ and two columns for DRAM's own Refine, which draws DRAM v1's product.html as a h
 from data/amg_heatmap.tsv (see the README):
 
   contig         the gene's contig, with its genome's name, for --fasta_column
-  amg_genes      ';'-joined ids of a gene that is a potential AMG, else empty
+  amg_id         ';'-joined ids of a gene that is a potential AMG, else empty
 """
 
 import re
@@ -324,7 +324,7 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
         contig=pl.when(pl.col("_contig").str.starts_with(pl.col("input_fasta") + "_"))
         .then(pl.col("_contig"))
         .otherwise(pl.col("input_fasta") + "_" + pl.col("_contig")),
-        amg_genes=pl.when(POTENTIAL_AMG).then(pl.col("_ids").list.join(";")).otherwise(pl.lit("")),
+        amg_id=pl.when(POTENTIAL_AMG).then(pl.col("_ids").list.join(";")).otherwise(pl.lit("")),
     )
     return df.drop([c for c in df.columns if c.startswith("_")])
 

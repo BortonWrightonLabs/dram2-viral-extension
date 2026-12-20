@@ -3,8 +3,9 @@
 
 One rule per DRAM v1 sheet and module in data/potential_amg.tsv: the contig has a
 potential AMG with one of that module's gene ids. The Hook writes those ids to
-`amg_genes`, so the rules count only potential AMGs; a plain gene-id rule would count
-every gene with the id, because DRAM's rules look an id up in every column.
+`amg_id`, and each rule is scoped to it (`amg_id@[...]`), so it counts only potential
+AMGs, not every gene with the id. dramv.config passes `--split_column amg_id=';'` to
+Refine, since a gene has several ids there.
 
 Run it after editing data/potential_amg.tsv; tests/test_amg_sheet.py fails if the
 committed sheet no longer matches.
@@ -13,8 +14,6 @@ committed sheet no longer matches.
 """
 
 import csv
-import json
-import re
 import sys
 from pathlib import Path
 
@@ -29,11 +28,10 @@ def sheet(functions_tsv):
             modules.setdefault((row["sheet"], row["module"]), set()).add(row["gene_id"])
     rows = []
     for (group, module), ids in modules.items():
-        # The ids are ';'-joined in amg_genes, so match a whole item.
-        pattern = "(^|;)(" + "|".join(re.escape(i) for i in sorted(ids)) + ")(;|$)"
         rows.append({
             "name": module or f"{group} (no module)",
-            "rule": f"filter_contains(amg_genes, {json.dumps(pattern)}, regex=true) -> count_rows(>=, 1)",
+            # Any one of the ids: `|`, as a comma would need every one.
+            "rule": f"amg_id@[{' | '.join(sorted(ids))}]",
             "group": group,
         })
     # Rule names must be unique, and one module appears under two of v1's sheets.
