@@ -76,8 +76,10 @@ phiX174 has no AMGs and the VOG file is a stub.
 
 - No VirSorter `affi-contigs.tab` reader. DRAM v1's only input; this reads geNomad, as DRAM2-v does.
 - The geNomad adapter has no provirus offset join and no sample-prefix catalog mode. DRAM2-v has both.
-- No `amg_summary.tsv`, `vMAG_stats.tsv` or `product.html`. Those would be the Extension's own
-  rule sheets, which needs DRAM to pass custom rule functions.
-- The `T` flag needs Pfam, which DRAM has turned off until its profile database is rebuilt.
+- No `amg_summary.tsv`, `vMAG_stats.tsv` or `product.html` yet.
+- The `T` flag needs Pfam hits, and DRAM ignores `pfam` in `--anno_dbs` until its Pfam database
+  is rebuilt. Until then, give a Pfam MMseqs2 profile database as a custom database, named so
+  its file ends in `.mmsdb`: `--custom_mmseqs_dbs /dbs/pfam39.mmsdb --anno_dbs vog,pfam39,...`.
+  The Hook reads Pfam ids from any `*_id` column.
 - DRAM's E-value cut-offs are kept, where DRAM2-v uses a bit-score floor of 10 for every HMM
   database. VOG hits, and so `V` flags, will be fewer here than in DRAM2-v's published results.
