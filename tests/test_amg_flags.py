@@ -123,15 +123,13 @@ def test_potential_amgs(tmp_path):
     assert contig["Transposase present"] == "false"
 
 
-def test_product_html(tmp_path):
+def test_the_columns_refine_reads(tmp_path):
     out = run_variant(tmp_path, TWO_AMGS)
-    page = (out / "extras" / "product.html").read_text()
-    assert "<th>viral_01_contig_0001</th><td class=\"n\">2</td>" in page
-    # K00370 (nitrate reductase) and K00616 (transaldolase): their v1 sheets and modules
-    assert "Energy" in page and "carbon utilization" in page
-    assert "AMG genes: viral_01_contig_0001_4" in page
-
-
-def test_product_html_without_potential_amgs(tmp_path):
-    run(tmp_path, genomad=False)
-    assert "No potential AMGs." in (tmp_path / "OUT" / "extras" / "product.html").read_text()
+    with open(out / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    # --fasta_column needs contigs unique across genomes; the fixture's already has its genome
+    assert {r["contig"] for r in rows} == {"viral_01_contig_0001"}
+    # Only a potential AMG's ids, so the heatmap's rules count only those genes
+    assert {gene_number(r): r["amg_genes"] for r in rows if r["amg_genes"]} == {
+        3: "K00370", 4: "K00616"
+    }

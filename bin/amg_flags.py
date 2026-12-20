@@ -23,12 +23,13 @@ Also writes, for DRAM to publish under HOOKS/after_combine/amg_flags/:
   extras/vMAG_stats.tsv   per contig: DRAM v1's vMAG_stats.tsv, without its VirSorter
                           category, circular and prophage columns, which v1 read from
                           VirSorter's contig names
-  extras/product.html     DRAM v1's product.html as a plain HTML table: each contig's
-                          potential AMG count beside which functions (DRAM v1's distill
-                          sheet and module, from potential_amg.tsv) its potential AMGs have
+and two columns for DRAM's own Refine, which draws DRAM v1's product.html as a heatmap
+from data/amg_heatmap.tsv (see the README):
+
+  contig         the gene's contig, with its genome's name, for --fasta_column
+  amg_genes      ';'-joined ids of a gene that is a potential AMG, else empty
 """
 
-import html
 import re
 import sys
 from pathlib import Path
@@ -139,6 +140,7 @@ def gene_ids(annotations):
         split.list.eval(
             pl.element().str.strip_chars().str.replace(PFAM_VERSION.pattern, "$1")
         )
+        .list.eval(pl.element().filter(pl.element() != ""))  # blank columns add empty items
         .list.unique()
         .alias("_ids")
     )
@@ -316,6 +318,14 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
         .then(4)
         .otherwise(pl.col("auxiliary_score"))
     )
+    # For Refine: --fasta_column needs contig names unique across genomes, and the rules of
+    # data/amg_heatmap.tsv read each potential AMG's ids from one column.
+    df = df.with_columns(
+        contig=pl.when(pl.col("_contig").str.starts_with(pl.col("input_fasta") + "_"))
+        .then(pl.col("_contig"))
+        .otherwise(pl.col("input_fasta") + "_" + pl.col("_contig")),
+        amg_genes=pl.when(POTENTIAL_AMG).then(pl.col("_ids").list.join(";")).otherwise(pl.lit("")),
+    )
     return df.drop([c for c in df.columns if c.startswith("_")])
 
 
@@ -384,72 +394,6 @@ def vmag_stats(df, categories):
     return stats.join(counts, on="contig", how="left", maintain_order="left").fill_null(0)
 
 
-def product_html(df, functions_tsv):
-    """DRAM v1's product.html: potential AMG count and functions per contig, as a table.
-
-    Contigs are ordered as v1 orders them: by the sum of 1/auxiliary_score over their
-    potential AMGs, then by count. Columns are v1's distill sheets (categories) and their
-    modules (functions), only those some contig has. A cell's tooltip names the genes.
-    """
-    amgs = gene_ids(df.filter(POTENTIAL_AMG)).with_columns(
-        pl.col("query_id").str.replace(r"_\d+$", "").alias("contig")
-    )
-    contigs = (
-        amgs.group_by("contig")
-        .agg((1 / pl.col("auxiliary_score")).sum().alias("score"), pl.len().alias("count"))
-        .sort(["score", "count", "contig"], descending=[True, True, False])
-    )
-    functions = pl.read_csv(functions_tsv, separator="\t", infer_schema_length=10_000)
-    hits = (
-        amgs.explode("_ids")
-        .join(functions.select("gene_id", "sheet", "module"), left_on="_ids", right_on="gene_id")
-        .group_by("contig", "sheet", "module")
-        .agg(pl.col("query_id").unique().sort(), pl.col("_ids").unique().sort())
-        .sort("sheet", "module")
-    )
-    columns = hits.select("sheet", "module").unique(maintain_order=True).rows()
-    present = {(c, sh, m): (genes, ids) for c, sh, m, genes, ids in hits.iter_rows()}
-    e = html.escape
-
-    head1 = "".join(
-        f'<th colspan="{sum(1 for sh, _ in columns if sh == sheet)}">{e(sheet)}</th>'
-        for sheet in dict.fromkeys(sh for sh, _ in columns)
-    )
-    head2 = "".join(f'<th class="f"><div>{e(m)}</div></th>' for _, m in columns)
-    rows = []
-    for contig, _, count in contigs.iter_rows():
-        cells = []
-        for sheet, module in columns:
-            if (contig, sheet, module) in present:
-                genes, ids = present[(contig, sheet, module)]
-                tip = f"{contig}\n{sheet}: {module}\nAMG genes: {', '.join(genes)}\nPresent: {', '.join(ids)}"
-                cells.append(f'<td class="y" title="{e(tip)}"></td>')
-            else:
-                cells.append("<td></td>")
-        rows.append(f"<tr><th>{e(contig)}</th><td class=\"n\">{count}</td>{''.join(cells)}</tr>")
-    body = (
-        f"<table><tr><th></th><th></th>{head1}</tr>"
-        f"<tr><th>Contig</th><th>AMG count</th>{head2}</tr>{''.join(rows)}</table>"
-        if rows else "<p>No potential AMGs.</p>"
-    )
-    return f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>DRAM-v potential AMGs</title><style>
-body {{ font-family: sans-serif; font-size: 12px; }}
-table {{ border-collapse: collapse; }}
-th, td {{ border: 1px solid #ddd; padding: 2px 4px; }}
-th.f {{ height: 160px; vertical-align: bottom; }}
-th.f div {{ writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }}
-td {{ width: 12px; background: #e5f5f9; }}
-td.y {{ background: #2ca25f; }}
-td.n {{ background: none; text-align: right; }}
-</style></head><body>
-<h1>Potential AMGs</h1>
-<p>Each contig's potential AMGs and the functions they have. Hover a filled cell for its genes.</p>
-{body}
-</body></html>
-"""
-
-
 def main(in_dir, out_dir, data_dir, vog_annotations, genomad_dir=None):
     annotations = pl.read_csv(
         Path(in_dir) / "raw-annotations.tsv", separator="\t", infer_schema_length=10_000
@@ -465,8 +409,6 @@ def main(in_dir, out_dir, data_dir, vog_annotations, genomad_dir=None):
         extras / "amg_summary.tsv", separator="\t")
     vmag_stats(out, vog_categories(vog_annotations)).write_csv(
         extras / "vMAG_stats.tsv", separator="\t")
-    (extras / "product.html").write_text(
-        product_html(out, Path(data_dir) / "potential_amg.tsv"))
 
 
 if __name__ == "__main__":
