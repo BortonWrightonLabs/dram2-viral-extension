@@ -17,7 +17,7 @@ N is informational: it doesn't imply M.
 
 Also writes, for DRAM to publish under HOOKS/after_combine/amg_flags/:
 
-  extras/amg_summary.tsv  each potential AMG (POTENTIAL_AMG below), one row per
+  extras/amg_summary.tsv  each potential AMG (the PotentialAMG alias), one row per
                           amg_database.tsv entry its ids match
   extras/vMAG_stats.tsv   per contig: DRAM v1's vMAG_stats.tsv, without its VirSorter
                           category, circular and prophage columns, which v1 read from
@@ -33,9 +33,16 @@ from pathlib import Path
 
 import polars as pl
 
-from dram_rules.rule_parser.functions import cluster
-from dram_rules.rule_parser.rules import CompiledRules
-from dram_rules.rules_api import GeneSetGenes, Rows, id_columns, match_key, parse_ids
+from dram_rules.rules_api import (
+    CompiledRules,
+    GeneSetGenes,
+    Rows,
+    RuleError,
+    cluster,
+    id_columns,
+    match_key,
+    parse_ids,
+)
 
 # VOGdb functional categories that make a gene viral (V): Xr replication, Xs virion
 # structure. A category cell can hold several codes (XhXrXs), so match on substring.
@@ -55,17 +62,6 @@ VOG_CATEGORY_NAMES = {
     "Xh": "Viral genes with host benefits", "Xp": "Viral genes with viral benefits",
     "Xu": "Viral genes with unknown function", "Xx": "Viral hypothetical genes",
 }
-
-# A potential AMG: metabolic, and not a cell-entry CAZy, viral peptidase, transposon
-# contig or essential viral function, with an auxiliary score of at most 3 (DRAM2-v's
-# --amg_only; DRAM v1's default maximum score).
-EXCLUDING_FLAGS = "[APTN]"
-MAX_AUXILIARY_SCORE = 3
-POTENTIAL_AMG = (
-    pl.col("amg_flags").str.contains("M")
-    & ~pl.col("amg_flags").str.contains(EXCLUDING_FLAGS)
-    & (pl.col("auxiliary_score") <= MAX_AUXILIARY_SCORE)
-)
 
 LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
 
@@ -158,11 +154,10 @@ def auxiliary_scores(genes, categories):
     return scores
 
 
-def flags(annotations, data_dir, genomad_dir):
+def flags(annotations, data_dir, genomad_dir, sheet):
     """raw-annotations.tsv with is_transposon, amg_flags and auxiliary_score added."""
     data = Path(data_dir)
     amgs, verified, essential = amg_ids(data / "amg_database.tsv")
-    metabolic = CompiledRules.from_rules(data / "amg_heatmap.tsv").needed_features_raw
     listed = {
         flag: set(rows["gene_id"])
         for (flag,), rows in pl.read_csv(data / "flag_ids.tsv", separator="\t").group_by("flag")
@@ -181,7 +176,7 @@ def flags(annotations, data_dir, genomad_dir):
         return pl.col("_ids").list.eval(pl.element().is_in(keys["id"].to_list())).list.any()
 
     df = df.with_columns(
-        _M=has(metabolic),
+        _M=has(sheet.needed_features_raw),
         _K=has(amgs),
         _E=has(verified),
         _V=pl.col(VOG_CATEGORY).str.contains(V_CATEGORIES).fill_null(False),
@@ -250,7 +245,7 @@ def amg_summary(df, amg_database):
         .with_columns(_key=match_key(pl.col("gene_id")))
     )
     amgs = (
-        gene_ids(df.filter(POTENTIAL_AMG))
+        gene_ids(df.filter("potential_amg"))
         .select("query_id", "input_fasta",
                 "contig",
                 "auxiliary_score", "amg_flags",
@@ -276,7 +271,6 @@ def vmag_stats(df):
     """
     genes = df.with_columns(
         pl.col(VOG_CATEGORY).str.slice(0, 2).fill_null("Xx").alias("vog_category"),
-        POTENTIAL_AMG.alias("potential_amg"),
     ).sort("contig", "start_position")
     stats = genes.group_by("contig", maintain_order=True).agg(
         pl.col("input_fasta").first(),
@@ -308,8 +302,11 @@ def main(in_dir, out_dir, data_dir, genomad_dir=None):
                      "needs: annotate with dramv.config, and with VOGdb's "
                      "vog_annotations_latest.tsv.gz at --vog_list.")
         annotations = annotations.with_columns(pl.lit(None, dtype=pl.Utf8).alias(VOG_CATEGORY))
-    out = flags(annotations, data_dir, genomad_dir)
+    sheet = CompiledRules.from_rules(Path(data_dir) / "amg_heatmap.tsv")
+    out = flags(annotations, data_dir, genomad_dir, sheet)
+    potential = sheet.row_filter("PotentialAMG", columns=out.columns)
     out.write_csv(Path(out_dir) / "raw-annotations.tsv", separator="\t")
+    out = out.with_columns(potential_amg=potential)
     extras = Path(out_dir) / "extras"
     extras.mkdir(exist_ok=True)
     amg_summary(out, Path(data_dir) / "amg_database.tsv").write_csv(
@@ -320,4 +317,7 @@ def main(in_dir, out_dir, data_dir, genomad_dir=None):
 if __name__ == "__main__":
     if not 3 <= len(sys.argv) - 1 <= 4:
         sys.exit(f"usage: {sys.argv[0]} IN OUT DATA_DIR [GENOMAD_DIR]")
-    main(*sys.argv[1:])
+    try:
+        main(*sys.argv[1:])
+    except RuleError as error:
+        sys.exit(f"amg_heatmap.tsv: {error}")

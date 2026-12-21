@@ -4,12 +4,12 @@ Run it with DRAM's own environment and dram-rules (see the README).
 """
 
 import csv
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from dram_rules.rules_api import CompiledRules, Hits
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "tests" / "data"
@@ -132,20 +132,15 @@ def test_the_columns_refine_reads(tmp_path):
     assert {r["contig"] for r in rows} == {"viral_01_contig_0001"}
 
 
-@pytest.mark.skipif(not shutil.which("dram-rules"), reason="dram-rules isn't installed")
 def test_the_heatmap_counts_only_potential_amgs(tmp_path):
     # Gene 8 has a sheet KO too, but its cell-entry CAZy (A) keeps it from being one.
     out = run_variant(tmp_path, {**TWO_AMGS, 8: {"kofam_id": "K02567"}})
-    subprocess.run([
-        "dram-rules", "--annotations", str(out / "raw-annotations.tsv"),
-        "--output_dir", str(tmp_path / "REFINE"), "--fasta_column", "contig",
-        "--viz", "--ecos", "none", "--topics", "none",
-        "--viz_custom", str(ROOT / "data" / "amg_heatmap.tsv"),
-    ], check=True)
-    cells = tmp_path / "REFINE" / "SUMMARIZE" / "amg_heatmap" / "df_vertical_genome.tsv"
-    with open(cells) as handle:
-        present = [r for r in csv.DictReader(handle, delimiter="\t") if r["present"] == "true"]
-    assert {r["gene_ids_present"] for r in present} == {"K00370", "K00616"}
+    sheet = CompiledRules.from_rules(ROOT / "data" / "amg_heatmap.tsv")
+    hits = Hits.load(out / "raw-annotations.tsv", [sheet], fasta_column="contig")
+    result = hits.evaluate(sheet, "genome")
+    present = {gene_id for group in result.values()
+               for gene_id in group.filter("present")["gene_ids_present"]}
+    assert present == {"K00370", "K00616"}
 
 
 def flags_of(out):

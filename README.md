@@ -52,7 +52,9 @@ nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
 | `--dramv_genomad` | Optional: a folder of geNomad `<sample>_genes.tsv`. Without it every gene scores 5, as DRAM v1 does without VirSorter |
 
 `--visualize` is what draws the AMG heatmap; leave it out for the annotation columns alone.
-The Hook imports `dram_rules`, which DRAM puts in every Hook's environment.
+The Hook and its tests use only the public [`dram_rules.rules_api`](https://github.com/BortonWrightonLabs/dram-rules/blob/main/docs/python_api.md)
+interface to dram-rules. Use a DRAM checkout that supplies `CompiledRules.row_filter`
+in the Hook environment.
 
 `dramv.config` also sets `--gene_caller pyrodigal_gv`, the viral databases, and the Refine
 options behind the heatmap (`--fasta_column contig`, `--viz_custom`, `--ecos none`,
@@ -74,9 +76,13 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
   come from the sheets and modules marked `potential_amg` in DRAM v1.5's
   `genome_summary_form.tsv`. Edit the rules directly. The Hook uses every gene ID in
   the compiled rules for `M`, even without `--visualize`. Keep each module in the form
-  `{@PotentialAMG & (ID1 | ID2)}` with unscoped IDs. The alias applies the exclusions
-  and score cutoff to the same gene. If those criteria change, update the alias and
-  the Hook together.
+  `{@PotentialAMG & (ID1 | ID2)}` with unscoped IDs. The `PotentialAMG` alias defines eligibility for
+  the heatmap, the AMG summary and the per-contig counts. Change the criteria there
+  and the Hook will use the same filter.
+
+Alternatively, `bin/amg_flags.py` could define eligibility and publish it as a
+`potential_amg` column in `raw-annotations.tsv`. The heatmap and both reports
+could then read that column directly.
 
 dram-rules supplies gene descriptions for derived summaries. The Hook's
 `amg_summary.tsv` still gets its descriptions from `data/amg_database.tsv`.
@@ -87,13 +93,11 @@ dram-rules supplies gene descriptions for derived summaries. The Hook's
 PYTHONPATH=/path/to/DRAM/bin/rules/src pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
 ```
 
-The heatmap test is skipped unless `dram-rules` is installed; dram-rules' own `dev` pixi
-environment has it.
-
 Tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
 the scores are checked with and without geNomad input, `amg_summary.tsv`, `vMAG_stats.tsv`
 and the columns Refine reads are checked on the fixture and on a variant with two potential
-AMGs. The sheet tests check the rules and the agreement between `@PotentialAMG` and the Hook.
+AMGs. The sheet tests evaluate the rules in memory and check that each match
+and its eligibility come from the same gene.
 
 `tests/data/NC_001422.fasta` (phiX174) is there for an end-to-end run through DRAM, which
 checks the plumbing, not the biology: phiX174 has no AMGs.
