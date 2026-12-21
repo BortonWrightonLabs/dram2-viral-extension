@@ -116,7 +116,6 @@ def test_potential_amgs(tmp_path):
     out = run_variant(tmp_path, TWO_AMGS)
 
     summary = extras(out, "amg_summary.tsv")
-    # Gene 3's KO is only in potential_amg.tsv: one row, no amg_database entry.
     assert [(gene_number(r), r["gene_id"]) for r in summary] == [(3, ""), (4, "K00616")]
     assert summary[1]["gene_description"] == "talC; transaldolase"
     (contig,) = extras(out, "vMAG_stats.tsv")

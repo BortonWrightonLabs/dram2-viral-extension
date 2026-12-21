@@ -34,6 +34,7 @@ from pathlib import Path
 import polars as pl
 
 from dram_rules.rule_parser.functions import cluster
+from dram_rules.rule_parser.rules import CompiledRules
 from dram_rules.rules_api import GeneSetGenes, Rows, id_columns, match_key, parse_ids
 
 # VOGdb functional categories that make a gene viral (V): Xr replication, Xs virion
@@ -57,8 +58,7 @@ VOG_CATEGORY_NAMES = {
 
 # A potential AMG: metabolic, and not a cell-entry CAZy, viral peptidase, transposon
 # contig or essential viral function, with an auxiliary score of at most 3 (DRAM2-v's
-# --amg_only; DRAM v1's default maximum score). bin/make_amg_sheet.py writes the heatmap's
-# @PotentialAMG from these constants.
+# --amg_only; DRAM v1's default maximum score).
 EXCLUDING_FLAGS = "[APTN]"
 MAX_AUXILIARY_SCORE = 3
 POTENTIAL_AMG = (
@@ -78,15 +78,6 @@ def gene_ids(annotations):
         .list.eval(match_key(pl.element()))
         .list.unique()
     )
-
-
-def read_ids(path, column="gene_id"):
-    """The non-empty values of `column`, split on ';'."""
-    table = pl.read_csv(path, separator="\t", infer_schema_length=10_000)
-    found = set()
-    for cell in table[column].drop_nulls():
-        found.update(part.strip() for part in str(cell).split(";") if part.strip())
-    return found
 
 
 def amg_ids(amg_database):
@@ -171,7 +162,7 @@ def flags(annotations, data_dir, genomad_dir):
     """raw-annotations.tsv with is_transposon, amg_flags and auxiliary_score added."""
     data = Path(data_dir)
     amgs, verified, essential = amg_ids(data / "amg_database.tsv")
-    metabolic = read_ids(data / "potential_amg.tsv")
+    metabolic = CompiledRules.from_rules(data / "amg_heatmap.tsv").needed_features_raw
     listed = {
         flag: set(rows["gene_id"])
         for (flag,), rows in pl.read_csv(data / "flag_ids.tsv", separator="\t").group_by("flag")
@@ -266,7 +257,6 @@ def amg_summary(df, amg_database):
                 pl.col("_ids").alias("_key"))
         .explode("_key")
     )
-    # A gene M-flagged only by potential_amg.tsv matches no entry; keep it, with no gene_id.
     matched = amgs.join(entries, on="_key", how="inner")
     unmatched = amgs.join(matched, on="query_id", how="anti").unique("query_id")
     columns = [*amgs.columns[:-1], "gene_id"]

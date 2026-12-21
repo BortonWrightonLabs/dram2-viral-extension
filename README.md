@@ -68,15 +68,18 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 ## This Extension's data
 
 - `data/amg_database.tsv`: DRAM v1's AMG database with DRAM2-v's `essential_viral_function` column.
-- `data/potential_amg.tsv`: the gene ids DRAM v1's distill sheets marked `potential_amg`,
-  which the `M` flag matches, with each id's sheet and module from DRAM v1.5's
-  `genome_summary_form.tsv`. DRAM's own rule sheets no longer carry that column, so the list
-  lives here, and has to be updated here.
 - `data/flag_ids.tsv`: DRAM v1's ids behind the `T` (transposon Pfams), `A` (cell-entry CAZy
   families) and `P` (viral peptidases) flags. A gene with any one of them gets the flag.
-- `data/amg_heatmap.tsv`: the Visualize Sheet behind the AMG heatmap, one rule per sheet and
-  module above. Written by `bin/make_amg_sheet.py`; run it after editing `potential_amg.tsv`,
-  and `tests/test_amg_sheet.py` fails if the committed sheet is out of date.
+- `data/amg_heatmap.tsv` drives both the `M` flag and the heatmap. Its groups and rules
+  come from the sheets and modules marked `potential_amg` in DRAM v1.5's
+  `genome_summary_form.tsv`. Edit the rules directly. The Hook uses every gene ID in
+  the compiled rules for `M`, even without `--visualize`. Keep each module in the form
+  `{@PotentialAMG & (ID1 | ID2)}` with unscoped IDs. The alias applies the exclusions
+  and score cutoff to the same gene. If those criteria change, update the alias and
+  the Hook together.
+
+dram-rules supplies gene descriptions for derived summaries. The Hook's
+`amg_summary.tsv` still gets its descriptions from `data/amg_database.tsv`.
 
 ## Tests
 
@@ -90,7 +93,7 @@ environment has it.
 Tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
 the scores are checked with and without geNomad input, `amg_summary.tsv`, `vMAG_stats.tsv`
 and the columns Refine reads are checked on the fixture and on a variant with two potential
-AMGs, and the committed Visualize Sheet is checked against `potential_amg.tsv`.
+AMGs. The sheet tests check the rules and the agreement between `@PotentialAMG` and the Hook.
 
 `tests/data/NC_001422.fasta` (phiX174) is there for an end-to-end run through DRAM, which
 checks the plumbing, not the biology: phiX174 has no AMGs.
