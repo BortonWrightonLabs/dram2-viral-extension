@@ -1,7 +1,6 @@
 """Check the Hook script's flags and scores on the synthetic fixture.
 
-Run it with the pipeline's own environment, which has polars:
-    pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
+Run it with DRAM's own environment and dram-rules (see the README).
 """
 
 import csv
@@ -36,7 +35,6 @@ def run(tmp_path, genomad):
     command = [
         sys.executable, str(ROOT / "bin" / "amg_flags.py"),
         str(DATA / "annotations"), str(out), str(ROOT / "data"),
-        str(DATA / "vog_annotations.tsv.gz"),
     ]
     if genomad:
         command.append(str(DATA / "genomad"))
@@ -84,12 +82,13 @@ def test_vmag_stats_of_the_fixture(tmp_path):
 
 
 def run_variant(tmp_path, edits, extra=()):
-    """Run the Hook, with geNomad, on the fixture with `edits` ({gene number: {column: value}})."""
+    """Run the Hook, with geNomad, on the fixture with `edits` ({gene number: {column: value}, or None to drop it})."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         fields, rows = reader.fieldnames, list(reader)
-    for row in rows:
-        row.update(edits.get(gene_number(row), {}))
+    rows = [{**r, **edits.get(gene_number(r), {})} for r in rows
+            if edits.get(gene_number(r), {}) is not None]
+    edits = {n: edit for n, edit in edits.items() if edit}
     rows += extra
     annotations = tmp_path / "IN"
     annotations.mkdir()
@@ -102,7 +101,7 @@ def run_variant(tmp_path, edits, extra=()):
     out.mkdir()
     subprocess.run([
         sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(annotations), str(out),
-        str(ROOT / "data"), str(DATA / "vog_annotations.tsv.gz"), str(DATA / "genomad"),
+        str(ROOT / "data"), str(DATA / "genomad"),
     ], check=True)
     return out
 
@@ -150,16 +149,35 @@ def test_the_heatmap_counts_only_potential_amgs(tmp_path):
     assert {r["gene_ids_present"] for r in present} == {"K00370", "K00616"}
 
 
-def test_only_vog_reads_every_hit(tmp_path):
-    """A secondary hit doesn't make a gene metabolic, but a secondary VOG makes it viral."""
-    vog = next(r["vogdb_id"] for r in run(tmp_path, genomad=False) if r["vogdb_id"])
-    (tmp_path / "variant").mkdir()
-    out = run_variant(tmp_path / "variant", {
-        11: {"kofam_ids": "K99999; K00370"}, 12: {"vogdb_ids": f"VOG99999; {vog}"},
-    })
+def flags_of(out):
     with open(out / "raw-annotations.tsv") as handle:
-        flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
-    assert (flags[11], flags[12]) == ("T", "VT")
+        return {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
+
+
+def test_only_the_best_hit_counts(tmp_path):
+    out = run_variant(tmp_path, {11: {"kofam_ids": "K99999; K00370"}})
+    assert flags_of(out)[11] == "T"
+
+
+def test_a_gene_between_three_metabolic_ones_breaks_the_row(tmp_path):
+    """Gene 5 is dropped from the annotations, so 3, 4 and 6 are neighbours only in the table."""
+    out = run_variant(tmp_path, {5: None, 6: {"kofam_id": "K00374"}})
+    assert not any("B" in f for f in flags_of(out).values())
+
+
+def test_vog_hits_without_their_category_stop_the_hook(tmp_path):
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    with open(tmp_path / "raw-annotations.tsv", "w", newline="") as handle:
+        fields = [f for f in rows[0] if f != "vogdb_FunctionalCategory"]
+        writer = csv.DictWriter(handle, fields, delimiter="\t", extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    result = subprocess.run([
+        sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(tmp_path), str(tmp_path),
+        str(ROOT / "data"),
+    ], capture_output=True, text=True)
+    assert result.returncode and "vogdb_FunctionalCategory" in result.stderr
 
 
 def test_a_gene_with_several_kos_is_matched_by_each(tmp_path):
@@ -171,15 +189,13 @@ def test_a_gene_with_several_kos_is_matched_by_each(tmp_path):
 
 def test_a_cazy_subfamily_counts_as_its_family(tmp_path):
     out = run_variant(tmp_path, {11: {"dbcan_id": "PL9_2"}, 12: {"dbcan_id": "GH18_e3"}})
-    with open(out / "raw-annotations.tsv") as handle:
-        flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
+    flags = flags_of(out)
     assert "A" in flags[11] and "A" in flags[12]
 
 
 def test_an_ec_number_alone_makes_a_gene_metabolic(tmp_path):
     out = run_variant(tmp_path, {11: {"kegg_EC": "EC:1.3.1.57"}})
-    with open(out / "raw-annotations.tsv") as handle:
-        flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
+    flags = flags_of(out)
     assert flags[11] == "MT"
 
 

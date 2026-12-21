@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """DRAM-v's AMG flags, is_transposon and auxiliary_score, as a DRAM after_combine Hook.
 
-Run by DRAM as `amg_flags.py IN OUT DATA_DIR VOG_ANNOTATIONS [GENOMAD_DIR]`,
-where IN holds
+Run by DRAM as `amg_flags.py IN OUT DATA_DIR [GENOMAD_DIR]`, where IN holds
 raw-annotations.tsv. Writes OUT/raw-annotations.tsv with three columns added:
 
   is_transposon  the gene has one of flag_ids.tsv's T ids (transposon Pfams)
@@ -29,15 +28,19 @@ from data/amg_heatmap.tsv (see the README):
   contig         the gene's contig, with its genome's name, for --fasta_column
 """
 
-import re
 import sys
 from pathlib import Path
 
 import polars as pl
 
+from dram_rules.rule_parser.functions import cluster
+from dram_rules.rules_api import GeneSetGenes, Rows, id_columns, match_key, parse_ids
+
 # VOGdb functional categories that make a gene viral (V): Xr replication, Xs virion
-# structure. A category cell can hold several codes, so match on substring.
-V_CATEGORIES = ("Xr", "Xs")
+# structure. A category cell can hold several codes (XhXrXs), so match on substring.
+V_CATEGORIES = "Xr|Xs"
+# The category of a gene's best VOG hit, which dramv.config has DRAM's VOG search publish.
+VOG_CATEGORY = "vogdb_FunctionalCategory"
 
 # VirSorter's categories, which the auxiliary score reads: 0 and 3 are hallmark genes
 # (phage and prophage), 1 and 4 viral-like. The geNomad adapter emits only 0 and 1,
@@ -66,40 +69,14 @@ POTENTIAL_AMG = (
 
 LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
 
-# Columns holding the ids the flags match: every database's best hit, as DRAM v1 and
-# DRAM's Refine read, not the gene itself. Derived from the column names, so a database
-# DRAM adds needs no change here. A <db>_ids column lists every hit, not just the best;
-# only VOG's is read, for the V flag, as DRAM2-v does.
-ID_COLUMN = re.compile(r"_(id|EC|family|hits)$|^vog\w*_ids$")
-PFAM_VERSION = re.compile(r"^(PF\d+)\.\d+$")  # DRAM writes PF00015.24
-# dbCAN writes a subfamily, GH31_1 or GH31_e47; the lists here name families, as v1 did.
-CAZY_SUBFAMILY = re.compile(r"^((?:AA|CBM|CE|GH|GT|PL)\d+)_\w+$")
-
-
 def gene_ids(annotations):
-    """A list[str] column `_ids` of every database id on each gene."""
-    columns = [
-        c for c in annotations.columns if ID_COLUMN.search(c) and c != "query_id"
-    ]
-    if not columns:
-        return annotations.with_columns(
-            pl.Series("_ids", [[]] * annotations.height, dtype=pl.List(pl.Utf8))
-        )
-    split = (
-        pl.concat_str([pl.col(c).cast(pl.Utf8).fill_null("") for c in columns], separator=";")
-        .str.replace_all(r"[\[\]]", "")  # pfam_hits writes "description [PF02662.19]"
-        .str.replace_all(r"[/,]", ";")  # several hits: kegg_id/kofam_id "K1/K2", ko_id and methyl_id "a,b"
-        .str.split(";")
-    )
+    """A list[str] column `_ids`: each gene's ids as dram-rules reads them, as match keys."""
+    # id_columns can't tell which columns name the genome and contig
+    columns = [c for c in id_columns(annotations.columns) if c not in ("input_fasta", "contig")]
     return annotations.with_columns(
-        split.list.eval(
-            pl.element().str.strip_chars()
-            .str.replace(PFAM_VERSION.pattern, "$1")
-            .str.replace(CAZY_SUBFAMILY.pattern, "$1")
-        )
-        .list.eval(pl.element().filter(pl.element() != ""))  # blank columns add empty items
+        _ids=pl.concat_list(parse_ids(c) for c in columns)
+        .list.eval(match_key(pl.element()))
         .list.unique()
-        .alias("_ids")
     )
 
 
@@ -130,23 +107,6 @@ def amg_ids(amg_database):
         return ids(table.filter(true))
 
     return ids(table), flagged("verified"), flagged("essential_viral_function")
-
-
-def vog_categories(vog_annotations):
-    """{VOG id: its functional category cell, e.g. 'Xr' or 'XrXs'}."""
-    table = pl.read_csv(vog_annotations, separator="\t", infer_schema_length=10_000)
-    name, category = table.columns[0], table.columns[3]
-    return {
-        str(v): str(c) for v, c in table.select(name, category).drop_nulls().iter_rows()
-    }
-
-
-def viral_vogs(vog_annotations):
-    """VOG ids whose functional category is Xr or Xs."""
-    return {
-        v for v, c in vog_categories(vog_annotations).items()
-        if any(code in c for code in V_CATEGORIES)
-    }
 
 
 def genomad_categories(genomad_dir):
@@ -207,7 +167,7 @@ def auxiliary_scores(genes, categories):
     return scores
 
 
-def flags(annotations, data_dir, vog_annotations, genomad_dir):
+def flags(annotations, data_dir, genomad_dir):
     """raw-annotations.tsv with is_transposon, amg_flags and auxiliary_score added."""
     data = Path(data_dir)
     amgs, verified, essential = amg_ids(data / "amg_database.tsv")
@@ -216,7 +176,6 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
         flag: set(rows["gene_id"])
         for (flag,), rows in pl.read_csv(data / "flag_ids.tsv", separator="\t").group_by("flag")
     }
-    viral = viral_vogs(vog_annotations)
     categories = genomad_categories(genomad_dir) if genomad_dir else {}
 
     # --rename prefixes a contig with its genome, and DRAM's scaffold column drops that
@@ -227,15 +186,14 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
     )
 
     def has(ids):
-        if not ids:
-            return pl.lit(False)
-        return pl.col("_ids").list.eval(pl.element().is_in(list(ids))).list.any().fill_null(False)
+        keys = pl.Series(list(ids), dtype=pl.Utf8).to_frame("id").select(match_key(pl.col("id")))
+        return pl.col("_ids").list.eval(pl.element().is_in(keys["id"].to_list())).list.any()
 
     df = df.with_columns(
         _M=has(metabolic),
         _K=has(amgs),
         _E=has(verified),
-        _V=has(viral),
+        _V=pl.col(VOG_CATEGORY).str.contains(V_CATEGORIES).fill_null(False),
         _A=has(listed["A"]),
         _P=has(listed["P"]),
         _N=has(essential),
@@ -253,13 +211,15 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
         ).fill_null(False)
     )
     # B: three metabolic genes in a row on a contig, all three flagged.
-    df = df.sort(["contig", "start_position"])
-    window = pl.col("_M").cast(pl.Int32).rolling_sum(window_size=3, min_samples=3).over("contig")
-    df = df.with_columns(
-        _B=pl.any_horizontal(
-            [(window == 3), (window.shift(-1).over("contig") == 3), (window.shift(-2).over("contig") == 3)]
-        ).fill_null(False)
+    genes = df.with_columns(genome="input_fasta")
+    metabolic = genes.filter("_M").select("contig", "genome", "query_id", part=pl.lit(0))
+    in_a_row = cluster(
+        Rows(genes, "contig", []), 3, GeneSetGenes(metabolic, ("metabolic",)), n=3, mode="COUNTS"
     )
+    df = df.join(
+        in_a_row.select("contig", "query_id", _B=pl.lit(True)).unique(),
+        on=["contig", "query_id"], how="left",
+    ).with_columns(pl.col("_B").fill_null(False)).sort("contig", "start_position")
     df = df.with_columns(
         amg_flags=pl.concat_str(
             [
@@ -296,42 +256,38 @@ def amg_summary(df, amg_database):
         .with_columns(pl.col("gene_id").str.strip_chars())
         .filter(pl.col("gene_id") != "")
         .rename({"gene": "gene_description"})
+        .with_columns(_key=match_key(pl.col("gene_id")))
     )
     amgs = (
         gene_ids(df.filter(POTENTIAL_AMG))
         .select("query_id", "input_fasta",
                 "contig",
                 "auxiliary_score", "amg_flags",
-                pl.col("_ids").alias("gene_id"))
-        .explode("gene_id")
+                pl.col("_ids").alias("_key"))
+        .explode("_key")
     )
     # A gene M-flagged only by potential_amg.tsv matches no entry; keep it, with no gene_id.
-    matched = amgs.join(entries, on="gene_id", how="inner")
-    unmatched = (
-        amgs.filter(~pl.col("query_id").is_in(matched["query_id"].implode()))
-        .unique("query_id", maintain_order=True)
-        .with_columns(pl.lit(None, dtype=pl.Utf8).alias("gene_id"))
+    matched = amgs.join(entries, on="_key", how="inner")
+    unmatched = amgs.join(matched, on="query_id", how="anti").unique("query_id")
+    columns = [*amgs.columns[:-1], "gene_id"]
+    return (
+        pl.concat([matched, unmatched], how="diagonal")
+        .select(*columns, pl.exclude(*columns, "_key"))
+        .sort("query_id", "gene_id")
     )
-    return pl.concat([matched, unmatched], how="diagonal").sort("query_id", "gene_id")
 
 
-def vmag_stats(df, categories):
+def vmag_stats(df):
     """Per contig: gene count, strand switches, potential AMGs, transposase, VOG categories.
 
     VOGdb runs a VOG's categories together (XhXrXs). A gene's category is the first code of
-    its first VOG (sorted), as v1 took the first; a gene with no VOG counts as Xx. 'Possible Non-Viral Contig' is the share
-    of the contig's genes in Xh, as v1 computes it.
+    its best VOG hit, as v1 took the first; a gene with no VOG counts as Xx. 'Possible
+    Non-Viral Contig' is the share of the contig's genes in Xh, as v1 computes it.
     """
-    genes = (
-        gene_ids(df)
-        .with_columns(
-            pl.col("_ids").list.eval(pl.element().replace_strict(categories, default=None))
-            .list.drop_nulls().list.sort().list.first().str.slice(0, 2)
-            .fill_null("Xx").alias("vog_category"),
-            POTENTIAL_AMG.alias("potential_amg"),
-        )
-        .sort("contig", "start_position")
-    )
+    genes = df.with_columns(
+        pl.col(VOG_CATEGORY).str.slice(0, 2).fill_null("Xx").alias("vog_category"),
+        POTENTIAL_AMG.alias("potential_amg"),
+    ).sort("contig", "start_position")
     stats = genes.group_by("contig", maintain_order=True).agg(
         pl.col("input_fasta").first(),
         pl.len().alias("Gene count"),
@@ -348,25 +304,30 @@ def vmag_stats(df, categories):
     return stats.join(counts, on="contig", how="left", maintain_order="left").fill_null(0)
 
 
-def main(in_dir, out_dir, data_dir, vog_annotations, genomad_dir=None):
+def main(in_dir, out_dir, data_dir, genomad_dir=None):
     annotations = pl.read_csv(
         Path(in_dir) / "raw-annotations.tsv", separator="\t", infer_schema_length=10_000
     )
-    missing = {"scaffold", "scaffold_length"} - set(annotations.columns)
+    missing = {"scaffold", "gene_number", "scaffold_length"} - set(annotations.columns)
     if missing:
         sys.exit(f"raw-annotations.tsv has no {', '.join(sorted(missing))}, which the flags "
                  "need: run DRAM with --annotate and --input_fasta.")
-    out = flags(annotations, data_dir, vog_annotations, genomad_dir)
+    if VOG_CATEGORY not in annotations.columns:
+        if "vogdb_id" in annotations.columns:
+            sys.exit(f"raw-annotations.tsv has VOG hits but no {VOG_CATEGORY}, which the V flag "
+                     "needs: annotate with dramv.config, and with VOGdb's "
+                     "vog_annotations_latest.tsv.gz at --vog_list.")
+        annotations = annotations.with_columns(pl.lit(None, dtype=pl.Utf8).alias(VOG_CATEGORY))
+    out = flags(annotations, data_dir, genomad_dir)
     out.write_csv(Path(out_dir) / "raw-annotations.tsv", separator="\t")
     extras = Path(out_dir) / "extras"
     extras.mkdir(exist_ok=True)
     amg_summary(out, Path(data_dir) / "amg_database.tsv").write_csv(
         extras / "amg_summary.tsv", separator="\t")
-    vmag_stats(out, vog_categories(vog_annotations)).write_csv(
-        extras / "vMAG_stats.tsv", separator="\t")
+    vmag_stats(out).write_csv(extras / "vMAG_stats.tsv", separator="\t")
 
 
 if __name__ == "__main__":
-    if not 4 <= len(sys.argv) - 1 <= 5:
-        sys.exit(f"usage: {sys.argv[0]} IN OUT DATA_DIR VOG_ANNOTATIONS [GENOMAD_DIR]")
+    if not 3 <= len(sys.argv) - 1 <= 4:
+        sys.exit(f"usage: {sys.argv[0]} IN OUT DATA_DIR [GENOMAD_DIR]")
     main(*sys.argv[1:])

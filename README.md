@@ -29,8 +29,13 @@ One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds three colum
 
 `N` is informational: it doesn't imply `M`. A gene with it isn't a potential AMG.
 
-The flags match each database's best hit, as DRAM v1 and DRAM's Refine do. `V` also reads
-every VOG hit, as DRAM2-v does.
+The flags match each database's best hit, as DRAM v1 and DRAM's Refine do. Gene ids are read
+and matched by [dram-rules](https://github.com/BortonWrightonLabs/dram-rules), DRAM's Refine,
+so a flag and a heatmap rule see the same ids on a gene. `B` is dram-rules' `cluster` function,
+over the genes with `M`.
+
+`V` reads only the best VOG hit, as DRAM v1 did, where DRAM2-v reads every VOG hit: a gene
+whose replication or structure VOG isn't its best hit has no `V`.
 
 ## Running it
 
@@ -38,21 +43,23 @@ every VOG hit, as DRAM2-v does.
 nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
     --input_fasta /path/to/contigs --outdir out --annotate --visualize \
     --dramv_dir /path/to/dram-v-extension \
-    --dramv_vog_annotations /path/to/vog_annotations_latest.tsv.gz \
     --dramv_genomad /path/to/genomad_gene_tables
 ```
 
 | Option | Why |
 | --- | --- |
 | `--dramv_dir` | This folder. Nextflow gives a config file no way to find its own folder |
-| `--dramv_vog_annotations` | VOGdb's `vog_annotations_latest.tsv.gz`, for the `V` flag. Not shipped here: a stale copy would quietly drop `V` flags |
 | `--dramv_genomad` | Optional: a folder of geNomad `<sample>_genes.tsv`. Without it every gene scores 5, as DRAM v1 does without VirSorter |
 
 `--visualize` is what draws the AMG heatmap; leave it out for the annotation columns alone.
+The Hook imports `dram_rules`, which DRAM puts in every Hook's environment.
+
 `dramv.config` also sets `--gene_caller pyrodigal_gv`, the viral databases, and the Refine
 options behind the heatmap (`--fasta_column contig`, `--viz_custom`, `--ecos none`,
-`--topics none`), so Refine reports per viral contig and draws no other sheet. The `F` flag
-reads contig lengths from `raw-annotations.tsv`'s `scaffold_length`, which DRAM writes with
+`--topics none`), so Refine reports per viral contig and draws no other sheet. The `V` flag
+reads VOGdb's functional category from `vogdb_FunctionalCategory`, which `dramv.config` has
+DRAM publish (`ext.extra_columns`) and which needs VOGdb's `vog_annotations_latest.tsv.gz` at
+`--vog_list`. The `F` flag reads contig lengths from `raw-annotations.tsv`'s `scaffold_length`, which DRAM writes with
 `--annotate` and `--input_fasta`.
 
 If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
@@ -74,17 +81,19 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 ## Tests
 
 ```bash
-pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
+PYTHONPATH=/path/to/DRAM/bin/rules/src pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
 ```
+
+The heatmap test is skipped unless `dram-rules` is installed; dram-rules' own `dev` pixi
+environment has it.
 
 Tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
 the scores are checked with and without geNomad input, `amg_summary.tsv`, `vMAG_stats.tsv`
 and the columns Refine reads are checked on the fixture and on a variant with two potential
 AMGs, and the committed Visualize Sheet is checked against `potential_amg.tsv`.
 
-`tests/data/NC_001422.fasta` (phiX174) and `tests/data/vog_annotations.tsv.gz` (5 rows) are
-there for an end-to-end run through DRAM, which checks the plumbing, not the biology:
-phiX174 has no AMGs and the VOG file is a stub.
+`tests/data/NC_001422.fasta` (phiX174) is there for an end-to-end run through DRAM, which
+checks the plumbing, not the biology: phiX174 has no AMGs.
 
 ## Not done
 
@@ -98,8 +107,7 @@ phiX174 has no AMGs and the VOG file is a stub.
 - DRAM v1's `product.html` is DRAM's own heatmap here, at
   `VISUALIZE/amg_heatmap/heatmap_genome_presence_coverage.html` with `--visualize`, so the file
   name differs from v1's.
-- The `T` flag needs DRAM's Pfam search, which DRAM re-enables in BortonWrightonLabs/DRAM#606.
-  It reads only each gene's best Pfam hit, which is all DRAM keeps in `raw-annotations.tsv`: a
+- The `T` flag reads only each gene's best Pfam hit, which is all DRAM keeps in `raw-annotations.tsv`: a
   transposase domain that isn't a gene's best hit is missed.
 - DRAM's E-value cut-offs are kept, where DRAM2-v uses a bit-score floor of 10 for every HMM
   database. VOG hits, and so `V` flags, will be fewer here than in DRAM2-v's published results.
