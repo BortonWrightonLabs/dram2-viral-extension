@@ -23,11 +23,10 @@ Also writes, for DRAM to publish under HOOKS/after_combine/amg_flags/:
   extras/vMAG_stats.tsv   per contig: DRAM v1's vMAG_stats.tsv, without its VirSorter
                           category, circular and prophage columns, which v1 read from
                           VirSorter's contig names
-and two columns for DRAM's own Refine, which draws DRAM v1's product.html as a heatmap
+and one column for DRAM's own Refine, which draws DRAM v1's product.html as a heatmap
 from data/amg_heatmap.tsv (see the README):
 
   contig         the gene's contig, with its genome's name, for --fasta_column
-  amg_id         ';'-joined ids of a gene that is a potential AMG, else empty
 """
 
 import re
@@ -106,19 +105,24 @@ VOG_CATEGORY_NAMES = {
 
 # A potential AMG: metabolic, and not a cell-entry CAZy, viral peptidase, transposon
 # contig or essential viral function, with an auxiliary score of at most 3 (DRAM2-v's
-# --amg_only; DRAM v1's default maximum score).
+# --amg_only; DRAM v1's default maximum score). bin/make_amg_sheet.py writes the same
+# definition as the heatmap's @PotentialAMG, from these constants.
+METABOLIC_FLAG = "M"
+EXCLUDING_FLAGS = "[APTN]"
 MAX_AUXILIARY_SCORE = 3
 POTENTIAL_AMG = (
-    pl.col("amg_flags").str.contains("M")
-    & ~pl.col("amg_flags").str.contains("[APTN]")
+    pl.col("amg_flags").str.contains(METABOLIC_FLAG)
+    & ~pl.col("amg_flags").str.contains(EXCLUDING_FLAGS)
     & (pl.col("auxiliary_score") <= MAX_AUXILIARY_SCORE)
 )
 
 LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
 
-# Columns holding the ids the flags match: every database's hits, not the gene itself.
-# Derived from the column names, so a database DRAM adds needs no change here.
-ID_COLUMN = re.compile(r"_(id|ids|EC|family|hits)$")
+# Columns holding the ids the flags match: every database's best hit, as DRAM v1 and
+# DRAM's Refine read, not the gene itself. Derived from the column names, so a database
+# DRAM adds needs no change here. A <db>_ids column lists every hit, not just the best;
+# only VOG's is read, for the V flag, as DRAM2-v does.
+ID_COLUMN = re.compile(r"_(id|EC|family|hits)$|^vog\w*_ids$")
 PFAM_VERSION = re.compile(r"^(PF\d+)\.\d+$")  # DRAM writes PF00015.24
 
 
@@ -319,13 +323,11 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
         .then(4)
         .otherwise(pl.col("auxiliary_score"))
     )
-    # For Refine: --fasta_column needs contig names unique across genomes, and the rules of
-    # data/amg_heatmap.tsv read each potential AMG's ids from one column.
+    # For Refine: --fasta_column needs contig names unique across genomes.
     df = df.with_columns(
         contig=pl.when(pl.col("_contig").str.starts_with(pl.col("input_fasta") + "_"))
         .then(pl.col("_contig"))
         .otherwise(pl.col("input_fasta") + "_" + pl.col("_contig")),
-        amg_id=pl.when(POTENTIAL_AMG).then(pl.col("_ids").list.join(";")).otherwise(pl.lit("")),
     )
     return df.drop([c for c in df.columns if c.startswith("_")])
 

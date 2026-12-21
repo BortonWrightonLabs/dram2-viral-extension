@@ -5,6 +5,7 @@ Run it with the pipeline's own environment, which has polars:
 """
 
 import csv
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -92,6 +93,7 @@ def run_variant(tmp_path, edits):
     annotations = tmp_path / "IN"
     annotations.mkdir()
     with open(annotations / "raw-annotations.tsv", "w", newline="") as handle:
+        fields += sorted({c for edit in edits.values() for c in edit} - set(fields))
         writer = csv.DictWriter(handle, fields, delimiter="\t")
         writer.writeheader()
         writer.writerows(rows)
@@ -129,10 +131,34 @@ def test_the_columns_refine_reads(tmp_path):
         rows = list(csv.DictReader(handle, delimiter="\t"))
     # --fasta_column needs contigs unique across genomes; the fixture's already has its genome
     assert {r["contig"] for r in rows} == {"viral_01_contig_0001"}
-    # Only a potential AMG's ids, so the heatmap's rules count only those genes
-    assert {gene_number(r): r["amg_id"] for r in rows if r["amg_id"]} == {
-        3: "K00370", 4: "K00616"
-    }
+
+
+@pytest.mark.skipif(not shutil.which("dram-rules"), reason="dram-rules isn't installed")
+def test_the_heatmap_counts_only_potential_amgs(tmp_path):
+    # Gene 8 has a sheet KO too, but its cell-entry CAZy (A) keeps it from being one.
+    out = run_variant(tmp_path, {**TWO_AMGS, 8: {"kofam_id": "K02567"}})
+    subprocess.run([
+        "dram-rules", "--annotations", str(out / "raw-annotations.tsv"),
+        "--output_dir", str(tmp_path / "REFINE"), "--fasta_column", "contig",
+        "--viz", "--ecos", "none", "--topics", "none",
+        "--viz_custom", str(ROOT / "data" / "amg_heatmap.tsv"),
+    ], check=True)
+    cells = tmp_path / "REFINE" / "SUMMARIZE" / "amg_heatmap" / "df_vertical_genome.tsv"
+    with open(cells) as handle:
+        present = [r for r in csv.DictReader(handle, delimiter="\t") if r["present"] == "true"]
+    assert {r["gene_ids_present"] for r in present} == {"K00370", "K00616"}
+
+
+def test_only_vog_reads_every_hit(tmp_path):
+    """A secondary hit doesn't make a gene metabolic, but a secondary VOG makes it viral."""
+    vog = next(r["vogdb_id"] for r in run(tmp_path, genomad=False) if r["vogdb_id"])
+    (tmp_path / "variant").mkdir()
+    out = run_variant(tmp_path / "variant", {
+        11: {"kofam_ids": "K99999; K00370"}, 12: {"vogdb_ids": f"VOG99999; {vog}"},
+    })
+    with open(out / "raw-annotations.tsv") as handle:
+        flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
+    assert (flags[11], flags[12]) == ("T", "VT")
 
 
 def test_a_gene_with_several_kos_is_matched_by_each(tmp_path):

@@ -27,7 +27,10 @@ One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds three colum
 | `amg_flags` | `M` metabolic, `K` a reported AMG, `E` experimentally verified, `V` a viral replication or structure VOG, `A` a cell-entry CAZy, `P` a viral peptidase, `T` a transposon on the contig, `F` within 5 kb of a contig end, `B` three metabolic genes in a row, `N` an essential viral function |
 | `auxiliary_score` | 1-5: how confidently the gene sits in viral sequence, from what flanks it |
 
-`N` is informational: it doesn't imply `M`, and nothing here filters on it.
+`N` is informational: it doesn't imply `M`. A gene with it isn't a potential AMG.
+
+The flags match each database's best hit, as DRAM v1 and DRAM's Refine do. `V` also reads
+every VOG hit, as DRAM2-v does.
 
 ## Running it
 
@@ -48,9 +51,7 @@ nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
 `--visualize` is what draws the AMG heatmap; leave it out for the annotation columns alone.
 `dramv.config` also sets `--gene_caller pyrodigal_gv`, the viral databases, and the Refine
 options behind the heatmap (`--fasta_column contig`, `--viz_custom`, `--ecos none`,
-`--topics none`), so Refine reports per viral contig and draws no other sheet. It sets
-`ext.args` on `REFINE` to `--split_column amg_id=';'`; a config of yours that sets `REFINE`'s
-`ext.args` replaces it, so keep that option in yours. The `F` flag
+`--topics none`), so Refine reports per viral contig and draws no other sheet. The `F` flag
 reads contig lengths from `raw-annotations.tsv`'s `scaffold_length`, which DRAM writes with
 `--annotate` and `--input_fasta`.
 
@@ -74,7 +75,7 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 pixi run --manifest-path /path/to/DRAM/pixi.toml pytest tests
 ```
 
-Eight tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
+Tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
 the scores are checked with and without geNomad input, `amg_summary.tsv`, `vMAG_stats.tsv`
 and the columns Refine reads are checked on the fixture and on a variant with two potential
 AMGs, and the committed Visualize Sheet is checked against `potential_amg.tsv`.

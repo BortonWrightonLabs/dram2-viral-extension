@@ -2,10 +2,9 @@
 """Write data/amg_heatmap.tsv, the Visualize Sheet behind DRAM-v's AMG heatmap.
 
 One rule per DRAM v1 sheet and module in data/potential_amg.tsv: the contig has a
-potential AMG with one of that module's gene ids. The Hook writes those ids to
-`amg_id`, and each rule is scoped to it (`amg_id@[...]`), so it counts only potential
-AMGs, not every gene with the id. dramv.config passes `--split_column amg_id=';'` to
-Refine, since a gene has several ids there.
+potential AMG with one of that module's gene ids. Each rule is a gene group,
+`{@PotentialAMG & (...)}`, so one gene must be the potential AMG and carry the id. The
+sheet's first row defines @PotentialAMG from amg_flags.py's constants.
 
 Run it after editing data/potential_amg.tsv; tests/test_amg_sheet.py fails if the
 committed sheet no longer matches.
@@ -17,7 +16,18 @@ import csv
 import sys
 from pathlib import Path
 
+from amg_flags import EXCLUDING_FLAGS, MAX_AUXILIARY_SCORE, METABOLIC_FLAG
+
 DATA = Path(__file__).resolve().parent.parent / "data"
+
+# amg_flags.py's POTENTIAL_AMG, as row filters. A helper alias: it has no name, so no row
+# in the heatmap.
+POTENTIAL_AMG = {
+    "alias": "PotentialAMG",
+    "rule": f'filter_contains(amg_flags, "{METABOLIC_FLAG}")'
+    f' & not(filter_contains(amg_flags, "{EXCLUDING_FLAGS}", regex=true))'
+    f" & filter_compare(auxiliary_score, <=, {MAX_AUXILIARY_SCORE})",
+}
 
 
 def sheet(functions_tsv):
@@ -31,7 +41,7 @@ def sheet(functions_tsv):
         rows.append({
             "name": module or f"{group} (no module)",
             # Any one of the ids: `|`, as a comma would need every one.
-            "rule": f"amg_id@[{' | '.join(sorted(ids))}]",
+            "rule": f"{{@PotentialAMG & ({' | '.join(sorted(ids))})}}",
             "group": group,
         })
     # Rule names must be unique, and one module appears under two of v1's sheets.
@@ -45,8 +55,9 @@ def sheet(functions_tsv):
 def main(out=DATA / "amg_heatmap.tsv", functions_tsv=DATA / "potential_amg.tsv"):
     rows = sheet(functions_tsv)
     with open(out, "w", newline="") as handle:
-        writer = csv.DictWriter(handle, ["name", "rule", "group"], delimiter="\t")
+        writer = csv.DictWriter(handle, ["name", "alias", "rule", "group"], delimiter="\t")
         writer.writeheader()
+        writer.writerow(POTENTIAL_AMG)
         writer.writerows(rows)
     print(f"{out}: {len(rows)} rules")
 
