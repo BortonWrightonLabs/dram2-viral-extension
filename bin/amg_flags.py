@@ -124,6 +124,8 @@ LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
 # only VOG's is read, for the V flag, as DRAM2-v does.
 ID_COLUMN = re.compile(r"_(id|EC|family|hits)$|^vog\w*_ids$")
 PFAM_VERSION = re.compile(r"^(PF\d+)\.\d+$")  # DRAM writes PF00015.24
+# dbCAN writes a subfamily, GH31_1 or GH31_e47; the lists here name families, as v1 did.
+CAZY_SUBFAMILY = re.compile(r"^((?:AA|CBM|CE|GH|GT|PL)\d+)_\w+$")
 
 
 def gene_ids(annotations):
@@ -143,7 +145,9 @@ def gene_ids(annotations):
     )
     return annotations.with_columns(
         split.list.eval(
-            pl.element().str.strip_chars().str.replace(PFAM_VERSION.pattern, "$1")
+            pl.element().str.strip_chars()
+            .str.replace(PFAM_VERSION.pattern, "$1")
+            .str.replace(CAZY_SUBFAMILY.pattern, "$1")
         )
         .list.eval(pl.element().filter(pl.element() != ""))  # blank columns add empty items
         .list.unique()

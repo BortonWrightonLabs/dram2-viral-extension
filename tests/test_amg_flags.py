@@ -166,3 +166,10 @@ def test_a_gene_with_several_kos_is_matched_by_each(tmp_path):
     out = run_variant(tmp_path, {**TWO_AMGS, 4: {"kofam_id": "K02031/K00616"}})
     summary = extras(out, "amg_summary.tsv")
     assert [(gene_number(r), r["gene_id"]) for r in summary] == [(3, ""), (4, "K00616")]
+
+
+def test_a_cazy_subfamily_counts_as_its_family(tmp_path):
+    out = run_variant(tmp_path, {11: {"dbcan_id": "PL9_2"}, 12: {"dbcan_id": "GH18_e3"}})
+    with open(out / "raw-annotations.tsv") as handle:
+        flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
+    assert "A" in flags[11] and "A" in flags[12]
