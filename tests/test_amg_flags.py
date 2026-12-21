@@ -83,13 +83,14 @@ def test_vmag_stats_of_the_fixture(tmp_path):
     assert float(contig["Possible Non-Viral Contig"]) == pytest.approx(1 / 12)
 
 
-def run_variant(tmp_path, edits):
+def run_variant(tmp_path, edits, extra=()):
     """Run the Hook, with geNomad, on the fixture with `edits` ({gene number: {column: value}})."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         fields, rows = reader.fieldnames, list(reader)
     for row in rows:
         row.update(edits.get(gene_number(row), {}))
+    rows += extra
     annotations = tmp_path / "IN"
     annotations.mkdir()
     with open(annotations / "raw-annotations.tsv", "w", newline="") as handle:
@@ -180,3 +181,19 @@ def test_an_ec_number_alone_makes_a_gene_metabolic(tmp_path):
     with open(out / "raw-annotations.tsv") as handle:
         flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
     assert flags[11] == "MT"
+
+
+def test_two_genomes_may_share_a_scaffold_name(tmp_path):
+    """DRAM's scaffold column drops the genome prefix, so the contig is both columns:
+    grouping on the scaffold alone would spread genome 1's transposon over genome 2."""
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        clean = [{**r, "input_fasta": "viral_02", "pfam_id": ""} for r in
+                 csv.DictReader(handle, delimiter="\t")]
+    out = run_variant(tmp_path, {}, extra=clean)
+    with open(out / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    by_genome = {g: {r["amg_flags"] for r in rows if r["input_fasta"] == g}
+                 for g in ("viral_01", "viral_02")}
+    assert all("T" in f for f in by_genome["viral_01"])
+    assert not any("T" in f for f in by_genome["viral_02"])
+    assert {r["contig"] for r in rows} == {"viral_01_contig_0001", "viral_02_contig_0001"}

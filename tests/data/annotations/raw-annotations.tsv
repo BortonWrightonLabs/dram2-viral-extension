@@ -1,13 +1,13 @@
-query_id	input_fasta	scaffold_length	start_position	stop_position	strandedness	kofam_id	pfam_id	dbcan_id	merops_family	vogdb_id
-viral_01_contig_0001_1	viral_01	20000	1	801	1					
-viral_01_contig_0001_2	viral_01	20000	901	1701	1					
-viral_01_contig_0001_3	viral_01	20000	1801	2601	1	K00370				
-viral_01_contig_0001_4	viral_01	20000	2701	3501	1	K00371				
-viral_01_contig_0001_5	viral_01	20000	3601	4401	1	K00374				
-viral_01_contig_0001_6	viral_01	20000	4501	5301	1					
-viral_01_contig_0001_7	viral_01	20000	5401	6201	1		PF01609.11			
-viral_01_contig_0001_8	viral_01	20000	6301	7101	1			GH23		
-viral_01_contig_0001_9	viral_01	20000	7201	8001	1				A02A	
-viral_01_contig_0001_10	viral_01	20000	8101	8901	1					VOG00005
-viral_01_contig_0001_11	viral_01	20000	9001	9801	1					
-viral_01_contig_0001_12	viral_01	20000	9901	10701	1					
+query_id	input_fasta	scaffold	scaffold_length	start_position	stop_position	strandedness	kofam_id	pfam_id	dbcan_id	merops_family	vogdb_id
+viral_01_contig_0001_1	viral_01	contig_0001	20000	1	801	1					
+viral_01_contig_0001_2	viral_01	contig_0001	20000	901	1701	1					
+viral_01_contig_0001_3	viral_01	contig_0001	20000	1801	2601	1	K00370				
+viral_01_contig_0001_4	viral_01	contig_0001	20000	2701	3501	1	K00371				
+viral_01_contig_0001_5	viral_01	contig_0001	20000	3601	4401	1	K00374				
+viral_01_contig_0001_6	viral_01	contig_0001	20000	4501	5301	1					
+viral_01_contig_0001_7	viral_01	contig_0001	20000	5401	6201	1		PF01609.11			
+viral_01_contig_0001_8	viral_01	contig_0001	20000	6301	7101	1			GH23		
+viral_01_contig_0001_9	viral_01	contig_0001	20000	7201	8001	1				A02A	
+viral_01_contig_0001_10	viral_01	contig_0001	20000	8101	8901	1					VOG00005
+viral_01_contig_0001_11	viral_01	contig_0001	20000	9001	9801	1					
+viral_01_contig_0001_12	viral_01	contig_0001	20000	9901	10701	1					

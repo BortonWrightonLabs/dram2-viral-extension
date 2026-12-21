@@ -219,9 +219,11 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
     viral = viral_vogs(vog_annotations)
     categories = genomad_categories(genomad_dir) if genomad_dir else {}
 
-    # DRAM names a gene <contig>_<number>, and raw-annotations.tsv has no contig column.
+    # --rename prefixes a contig with its genome, and DRAM's scaffold column drops that
+    # prefix, so two genomes can share a scaffold name: the contig is (input_fasta, scaffold).
+    # Refine's --fasta_column needs one column, so contig joins them back up.
     df = gene_ids(annotations).with_columns(
-        pl.col("query_id").str.replace(r"_\d+$", "").alias("_contig")
+        contig=pl.concat_str("input_fasta", "scaffold", separator="_")
     )
 
     def has(ids):
@@ -242,7 +244,7 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
     df = df.with_columns(_M=pl.col("_M") | pl.col("_K"))  # a reported AMG is metabolic
     # T: a transposon anywhere on the contig. F: within LENGTH_FROM_END of either end.
     df = df.with_columns(
-        _T=pl.col("is_transposon").any().over("_contig"),
+        _T=pl.col("is_transposon").any().over("contig"),
     )
     df = df.with_columns(
         _F=(
@@ -251,11 +253,11 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
         ).fill_null(False)
     )
     # B: three metabolic genes in a row on a contig, all three flagged.
-    df = df.sort(["_contig", "start_position"])
-    window = pl.col("_M").cast(pl.Int32).rolling_sum(window_size=3, min_samples=3).over("_contig")
+    df = df.sort(["contig", "start_position"])
+    window = pl.col("_M").cast(pl.Int32).rolling_sum(window_size=3, min_samples=3).over("contig")
     df = df.with_columns(
         _B=pl.any_horizontal(
-            [(window == 3), (window.shift(-1).over("_contig") == 3), (window.shift(-2).over("_contig") == 3)]
+            [(window == 3), (window.shift(-1).over("contig") == 3), (window.shift(-2).over("contig") == 3)]
         ).fill_null(False)
     )
     df = df.with_columns(
@@ -268,7 +270,7 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
     )
 
     scores = {}
-    for (contig,), genes in df.group_by("_contig", maintain_order=True):
+    for (contig,), genes in df.group_by("contig", maintain_order=True):
         scores.update(auxiliary_scores(genes["query_id"].to_list(), categories))
     df = df.with_columns(
         auxiliary_score=pl.col("query_id").replace_strict(scores, return_dtype=pl.Int64)
@@ -278,12 +280,6 @@ def flags(annotations, data_dir, vog_annotations, genomad_dir):
         auxiliary_score=pl.when(pl.col("_B") & (pl.col("auxiliary_score") < 4))
         .then(4)
         .otherwise(pl.col("auxiliary_score"))
-    )
-    # For Refine: --fasta_column needs contig names unique across genomes.
-    df = df.with_columns(
-        contig=pl.when(pl.col("_contig").str.starts_with(pl.col("input_fasta") + "_"))
-        .then(pl.col("_contig"))
-        .otherwise(pl.col("input_fasta") + "_" + pl.col("_contig")),
     )
     return df.drop([c for c in df.columns if c.startswith("_")])
 
@@ -304,7 +300,7 @@ def amg_summary(df, amg_database):
     amgs = (
         gene_ids(df.filter(POTENTIAL_AMG))
         .select("query_id", "input_fasta",
-                pl.col("query_id").str.replace(r"_\d+$", "").alias("contig"),
+                "contig",
                 "auxiliary_score", "amg_flags",
                 pl.col("_ids").alias("gene_id"))
         .explode("gene_id")
@@ -329,7 +325,6 @@ def vmag_stats(df, categories):
     genes = (
         gene_ids(df)
         .with_columns(
-            pl.col("query_id").str.replace(r"_\d+$", "").alias("contig"),
             pl.col("_ids").list.eval(pl.element().replace_strict(categories, default=None))
             .list.drop_nulls().list.sort().list.first().str.slice(0, 2)
             .fill_null("Xx").alias("vog_category"),
@@ -357,9 +352,10 @@ def main(in_dir, out_dir, data_dir, vog_annotations, genomad_dir=None):
     annotations = pl.read_csv(
         Path(in_dir) / "raw-annotations.tsv", separator="\t", infer_schema_length=10_000
     )
-    if "scaffold_length" not in annotations.columns:
-        sys.exit("raw-annotations.tsv has no scaffold_length, which the F flag needs: "
-                 "run DRAM with --annotate and --input_fasta.")
+    missing = {"scaffold", "scaffold_length"} - set(annotations.columns)
+    if missing:
+        sys.exit(f"raw-annotations.tsv has no {', '.join(sorted(missing))}, which the flags "
+                 "need: run DRAM with --annotate and --input_fasta.")
     out = flags(annotations, data_dir, vog_annotations, genomad_dir)
     out.write_csv(Path(out_dir) / "raw-annotations.tsv", separator="\t")
     extras = Path(out_dir) / "extras"

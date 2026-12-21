@@ -93,6 +93,8 @@ phiX174 has no AMGs and the VOG file is a stub.
 - `amg_summary.tsv` and `vMAG_stats.tsv` are published under `HOOKS/after_combine/amg_flags/`.
   `vMAG_stats.tsv` lacks v1's VirSorter category, circular and prophage columns, which v1 read
   from VirSorter's contig names.
+  Both tables name a contig `<genome>_<scaffold>`, as the heatmap does, where v1 named it by
+  the scaffold alone: two genomes of a run may share a scaffold name.
 - DRAM v1's `product.html` is DRAM's own heatmap here, at
   `VISUALIZE/amg_heatmap/heatmap_genome_presence_coverage.html` with `--visualize`, so the file
   name differs from v1's.
