@@ -92,7 +92,7 @@ def run_variant(tmp_path, edits, extra=(), genomad=DATA / "genomad"):
     edits = {n: edit for n, edit in edits.items() if edit}
     rows += extra
     annotations = tmp_path / "IN"
-    annotations.mkdir()
+    annotations.mkdir(parents=True)
     with open(annotations / "raw-annotations.tsv", "w", newline="") as handle:
         fields += sorted({c for edit in edits.values() for c in edit} - set(fields))
         writer = csv.DictWriter(handle, fields, delimiter="\t")
@@ -102,7 +102,7 @@ def run_variant(tmp_path, edits, extra=(), genomad=DATA / "genomad"):
     out.mkdir()
     subprocess.run([
         sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(annotations), str(out),
-        str(ROOT / "data"), str(genomad),
+        str(ROOT / "data"), *([str(genomad)] if genomad else []),
     ], check=True)
     return out
 
@@ -201,7 +201,7 @@ def test_two_genomes_may_share_a_scaffold_name(tmp_path):
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         clean = [{**r, "input_fasta": "viral_02", "pfam_id": ""} for r in
                  csv.DictReader(handle, delimiter="\t")]
-    out = run_variant(tmp_path, {}, extra=clean)
+    out = run_variant(tmp_path, {}, extra=clean, genomad=None)
     with open(out / "raw-annotations.tsv") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
     by_genome = {g: {r["amg_flags"] for r in rows if r["input_fasta"] == g}
@@ -292,3 +292,57 @@ def test_a_genomad_table_without_a_gene_column_stops_the_hook(tmp_path):
     out.mkdir()
     result = run_hook(DATA / "annotations", out, genomad=tmp_path)
     assert result.returncode and "x_genes.tsv" in result.stderr and "gene" in result.stderr
+
+
+def by_gene(out, name):
+    with open(out / name) as handle:
+        return sorted(tuple(sorted(r.items())) for r in csv.DictReader(handle, delimiter="\t"))
+
+
+def test_genomes_sharing_gene_names_get_what_each_gets_alone(tmp_path):
+    """Two genomes may name genes alike (DRAM's gene key is the genome and query_id).
+    viral_02 is the fixture with TWO_AMGS's hits under the same gene names, without
+    genes 2, 6 and 11, the genes geNomad names: so its genes score differently from viral_01's."""
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    second = [{**r, **TWO_AMGS.get(gene_number(r), {}), "input_fasta": "viral_02"}
+              for r in rows if gene_number(r) not in (2, 6, 11)]
+    first_alone = run_variant(tmp_path / "a", {})
+    second_alone = run_variant(tmp_path / "b", dict.fromkeys(range(1, 13)), extra=second)
+    both = run_variant(tmp_path / "both", {}, extra=second)
+    for name in ("raw-annotations.tsv", "extras/amg_summary.tsv"):
+        assert by_gene(both, name) == sorted(by_gene(first_alone, name)
+                                             + by_gene(second_alone, name)), name
+
+
+def test_a_shared_gene_name_matched_in_one_genome_is_unmatched_in_the_other(tmp_path):
+    """Gene 4 is talC (an amg_database.tsv KO) in viral_01, and a sheet KO amg_database.tsv
+    lacks in viral_02: each genome's summary row is its own. viral_02's genes that geNomad
+    names have their own names, so geNomad's gene names stay unambiguous."""
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    renamed = {2: "viral_02_hallmark_a", 6: "viral_02_viral_like", 11: "viral_02_hallmark_b"}
+    second = [{**r, **TWO_AMGS.get(gene_number(r), {}), "input_fasta": "viral_02",
+               "query_id": renamed.get(gene_number(r), r["query_id"])} for r in rows]
+    second[3]["kofam_id"] = "K00370"
+    genomad = tmp_path / "genomad"
+    genomad.mkdir()
+    table = (DATA / "genomad" / "viral_01_genes.tsv").read_text()
+    (genomad / "viral_01_genes.tsv").write_text(
+        table + f"{renamed[2]}\t0\t0\t1\tNA\n{renamed[11]}\t0\t0\t1\tNA\n"
+        f"{renamed[6]}\t0\t0\t0\tVOG0001.vv\n")
+    out = run_variant(tmp_path, TWO_AMGS, extra=second, genomad=genomad)
+    summary = {(r["input_fasta"], gene_number(r), r["gene_id"])
+               for r in extras(out, "amg_summary.tsv")}
+    assert summary == {("viral_01", 3, ""), ("viral_01", 4, "K00616"),
+                       ("viral_02", 3, ""), ("viral_02", 4, "")}
+
+
+def test_a_genomad_gene_name_two_genomes_share_stops_the_hook(tmp_path, capfd):
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        second = [{**r, "input_fasta": "viral_02"} for r in csv.DictReader(handle, delimiter="\t")]
+    with pytest.raises(subprocess.CalledProcessError):
+        run_variant(tmp_path, {}, extra=second)
+    error = capfd.readouterr().err
+    assert "'viral_01_contig_0001_11' names a gene in each of viral_01, viral_02" in error
+    assert "--rename" in error

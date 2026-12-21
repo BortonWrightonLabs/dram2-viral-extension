@@ -177,6 +177,18 @@ def flags(annotations, data, genomad_dir, sheet, entries):
     )
     by_flag = {flag: rows["_key"] for (flag,), rows in listed.group_by("flag")}
     categories = genomad_categories(genomad_dir) if genomad_dir else {}
+    ambiguous = (
+        annotations.filter(pl.col("query_id").is_in(list(categories)))
+        .group_by("query_id").agg(pl.col("input_fasta").unique().sort())
+        .filter(pl.col("input_fasta").list.len() > 1)
+        .sort("query_id")
+    )
+    if ambiguous.height:
+        gene, genomes = ambiguous.row(0)
+        more = f" (and {ambiguous.height - 1} more genes)" if ambiguous.height > 1 else ""
+        sys.exit(f"geNomad gene {gene!r} names a gene in each of {', '.join(genomes)}{more}, "
+                 "and geNomad's tables don't say which genome: run DRAM with --rename, "
+                 "and geNomad on the renamed contigs.")
 
     # --rename prefixes a contig with its genome, and DRAM's scaffold column drops that
     # prefix, so two genomes can share a scaffold name: the contig is (input_fasta, scaffold).
@@ -232,12 +244,14 @@ def flags(annotations, data, genomad_dir, sheet, entries):
         )
     )
 
+    # By contig and gene: two genomes may share a gene name, and the contig holds the genome.
     scores = {}
     for (contig,), genes in df.group_by("contig", maintain_order=True):
-        scores.update(auxiliary_scores(genes["query_id"].to_list(), categories))
-    df = df.with_columns(
-        auxiliary_score=pl.col("query_id").replace_strict(scores, return_dtype=pl.Int64)
-    )
+        for gene, score in auxiliary_scores(genes["query_id"].to_list(), categories).items():
+            scores[contig, gene] = score
+    df = df.with_columns(auxiliary_score=pl.Series(
+        [scores[key] for key in df.select("contig", "query_id").iter_rows()], dtype=pl.Int64
+    ))
     # v1 trusts a B-flagged gene less: its score is at worst 4.
     df = df.with_columns(
         auxiliary_score=pl.when(pl.col("_B") & (pl.col("auxiliary_score") < 4))
@@ -258,13 +272,14 @@ def amg_summary(df, entries):
                 pl.col("_ids").alias("_key"))
         .explode("_key")
     )
+    gene = ["input_fasta", "query_id"]  # two genomes may share a gene name
     matched = amgs.join(entries, on="_key", how="inner")
-    unmatched = amgs.join(matched, on="query_id", how="anti").unique("query_id")
+    unmatched = amgs.join(matched, on=gene, how="anti").unique(gene)
     columns = [*amgs.columns[:-1], "gene_id"]
     return (
         pl.concat([matched, unmatched], how="diagonal")
         .select(*columns, pl.exclude(*columns, "_key"))
-        .sort("query_id", "gene_id")
+        .sort(*gene, "gene_id")
     )
 
 
