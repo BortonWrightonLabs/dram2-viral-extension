@@ -196,6 +196,18 @@ def flags(annotations, data, genomad_dir, sheet, entries):
     annotations = annotations.with_columns(
         contig=pl.concat_str("input_fasta", "scaffold", separator="_")
     ).sort("contig", number("start_position"))
+    # Once each name is one contig, grouping by the name is grouping by (genome, scaffold).
+    clashes = (
+        annotations.select("contig", "input_fasta", "scaffold").unique().drop_nulls("contig")
+        .filter(pl.len().over("contig") > 1)
+        .sort("contig", "input_fasta")
+    )
+    if clashes.height:
+        contig = clashes["contig"][0]
+        pairs = ", ".join(f"({g}, {s})" for _, g, s in clashes.filter(contig=contig).iter_rows())
+        sys.exit(f"Contigs {pairs} would all be named {contig}: the contig column, which "
+                 "Refine reports by, joins genome and scaffold with _. Rename the genomes "
+                 "or contigs so that no two pairs join to the same name.")
     df = gene_ids(annotations)
 
     def has(keys):

@@ -346,3 +346,15 @@ def test_a_genomad_gene_name_two_genomes_share_stops_the_hook(tmp_path, capfd):
     error = capfd.readouterr().err
     assert "'viral_01_contig_0001_11' names a gene in each of viral_01, viral_02" in error
     assert "--rename" in error
+
+
+def test_two_contigs_given_the_same_name_stop_the_hook(tmp_path, capfd):
+    """The contig column joins genome and scaffold: (A_B, C) and (A, B_C) both make A_B_C."""
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    second = [{**r, "input_fasta": "A", "scaffold": "B_C"} for r in rows]
+    edits = {n: {"input_fasta": "A_B", "scaffold": "C"} for n in range(1, 13)}
+    with pytest.raises(subprocess.CalledProcessError):
+        run_variant(tmp_path, edits, extra=second, genomad=None)
+    error = capfd.readouterr().err
+    assert "A_B_C" in error and "(A, B_C)" in error and "(A_B, C)" in error
