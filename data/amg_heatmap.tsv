@@ -1,6 +1,6 @@
 name	alias	rule	group
-	PotentialAMG	"filter_contains(amg_flags, ""M"") & not(filter_contains(amg_flags, ""[APTN]"", regex=true)) & filter_compare(auxiliary_score, <=, 3)"	
-anaerobic gallate degradation, gallate => 3-hydroxybutanoyl-CoA		{@PotentialAMG & (1.3.1.57 | 1.97.1.2 | K22958 | K22959 | K22960)}	carbon utilization
+	PotentialAMG	"not(filter_contains(amg_flags, ""[APTN]"", regex=true)) & filter_compare(auxiliary_score, <=, 3)"	
+anaerobic gallate degradation, gallate => 3-hydroxybutanoyl-CoA		{@PotentialAMG & (EC:1.3.1.57 | EC:1.97.1.2 | K22958 | K22959 | K22960)}	carbon utilization
 Endopeptidases (most of which are most active at acidic pH)		{@PotentialAMG & (A01A | A01B)}	Organic Nitrogen
 Endopeptidase		{@PotentialAMG & (A05 | M57 | S60)}	Organic Nitrogen
 Endopeptidase, the bacterial signal peptidase II		{@PotentialAMG & (A08)}	Organic Nitrogen

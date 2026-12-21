@@ -173,3 +173,10 @@ def test_a_cazy_subfamily_counts_as_its_family(tmp_path):
     with open(out / "raw-annotations.tsv") as handle:
         flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
     assert "A" in flags[11] and "A" in flags[12]
+
+
+def test_an_ec_number_alone_makes_a_gene_metabolic(tmp_path):
+    out = run_variant(tmp_path, {11: {"kegg_EC": "EC:1.3.1.57"}})
+    with open(out / "raw-annotations.tsv") as handle:
+        flags = {gene_number(r): r["amg_flags"] for r in csv.DictReader(handle, delimiter="\t")}
+    assert flags[11] == "MT"

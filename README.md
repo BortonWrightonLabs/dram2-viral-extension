@@ -65,6 +65,8 @@ If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
   which the `M` flag matches, with each id's sheet and module from DRAM v1.5's
   `genome_summary_form.tsv`. DRAM's own rule sheets no longer carry that column, so the list
   lives here, and has to be updated here.
+- `data/flag_ids.tsv`: DRAM v1's ids behind the `T` (transposon Pfams), `A` (cell-entry CAZy
+  families) and `P` (viral peptidases) flags. A gene with any one of them gets the flag.
 - `data/amg_heatmap.tsv`: the Visualize Sheet behind the AMG heatmap, one rule per sheet and
   module above. Written by `bin/make_amg_sheet.py`; run it after editing `potential_amg.tsv`,
   and `tests/test_amg_sheet.py` fails if the committed sheet is out of date.

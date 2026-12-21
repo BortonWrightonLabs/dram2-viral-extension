@@ -16,16 +16,15 @@ import csv
 import sys
 from pathlib import Path
 
-from amg_flags import EXCLUDING_FLAGS, MAX_AUXILIARY_SCORE, METABOLIC_FLAG
+from amg_flags import EXCLUDING_FLAGS, MAX_AUXILIARY_SCORE
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 
-# amg_flags.py's POTENTIAL_AMG, as row filters. A helper alias: it has no name, so no row
-# in the heatmap.
+# amg_flags.py's POTENTIAL_AMG, as row filters. It leaves out the M flag, since every id in
+# the rules is a metabolic one. A helper alias: it has no name, so no row in the heatmap.
 POTENTIAL_AMG = {
     "alias": "PotentialAMG",
-    "rule": f'filter_contains(amg_flags, "{METABOLIC_FLAG}")'
-    f' & not(filter_contains(amg_flags, "{EXCLUDING_FLAGS}", regex=true))'
+    "rule": f'not(filter_contains(amg_flags, "{EXCLUDING_FLAGS}", regex=true))'
     f" & filter_compare(auxiliary_score, <=, {MAX_AUXILIARY_SCORE})",
 }
 
