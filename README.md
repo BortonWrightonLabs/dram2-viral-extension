@@ -19,23 +19,44 @@ that lets `auxiliary_score` work without VirSorter. GPL-3.0, as DRAM and DRAM2-v
 
 ## What it does
 
-One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds three columns:
+One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds four columns:
 
 | Column | What it holds |
 | --- | --- |
 | `is_transposon` | The gene's Pfam hits are transposon families |
 | `amg_flags` | `M` metabolic, `K` a reported AMG, `E` experimentally verified, `V` a viral replication or structure VOG, `A` a cell-entry CAZy, `P` a viral peptidase, `T` a transposon on the contig, `F` within 5 kb of a contig end, `B` three metabolic genes in a row, `N` an essential viral function |
 | `auxiliary_score` | 1-5: how confidently the gene sits in viral sequence, from what flanks it |
+| `contig` | `<genome>_<scaffold>`: the gene's contig, which Refine reports by (`--fasta_column contig`) |
 
-`N` is informational: it doesn't imply `M`. A gene with it isn't a potential AMG.
+`N` marks an essential viral function: an `amg_database.tsv` entry with
+`essential_viral_function` TRUE, after Martin et al. 2025. `N` itself doesn't make a gene
+metabolic, but its entries are in `amg_database.tsv`, so today an `N` gene also has `K`,
+and so `M`. `N` keeps it out of the potential AMGs.
 
-The flags match each database's best hit, as DRAM v1 and DRAM's Refine do. Gene ids are read
-and matched by [dram-rules](https://github.com/BortonWrightonLabs/dram-rules), DRAM's Refine,
-so a flag and a heatmap rule see the same ids on a gene. `B` is dram-rules' `cluster` function,
-over the genes with `M`.
+A gene is its genome and `query_id`, as in DRAM: two genomes may have genes of the same
+name. DRAM's `scaffold` drops the genome's name, so `contig` joins the two. If two
+genome/scaffold pairs would join to the same name, such as (`A_B`, `C`) and (`A`, `B_C`),
+the Hook stops and names them.
 
-`V` reads only the best VOG hit, as DRAM v1 did, where DRAM2-v reads every VOG hit: a gene
-whose replication or structure VOG isn't its best hit has no `V`.
+The Hook and Refine use [dram-rules](https://github.com/BortonWrightonLabs/dram-rules)
+to read and match gene IDs from each database's best hit.
+
+## Differences from tpall's DRAM2-v
+
+- **Flag order.** Like DRAM v1, the Extension gives every reported AMG (`K`) the
+  metabolic flag (`M`) before checking for three consecutive metabolic genes (`B`).
+  DRAM2-v adds that `M` afterward. A gene that gets `M` only through `K` can therefore
+  complete a triple here. All three genes get `B`, which raises scores below 4 to 4
+  and can change which genes appear in the AMG summary and heatmap.
+- **Adjacency.** The Extension uses `cluster()` and consecutive `gene_number` values
+  within a contig. DRAM2-v checks consecutive rows sorted by start position.
+  If gene 5 is missing from the table, genes 3, 4 and 6 can form a triple in DRAM2-v.
+  The Extension preserves the gap, provided the original gene numbers are intact.
+- **VOG matching.** DRAM v1 selected the significant hit with the lowest full E-value
+  and considered all categories on that hit. The Extension checks all categories on
+  DRAM's best hit. DRAM2-v also checks secondary hits, so a gene with `Xr` or `Xs`
+  only on a secondary hit loses `V` here. The Hook uses `V` for reporting only.
+  It has no effect on the auxiliary score or potential AMG filter.
 
 ## Running it
 
@@ -53,8 +74,9 @@ nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
 
 `--visualize` is what draws the AMG heatmap; leave it out for the annotation columns alone.
 The Hook and its tests use only the public [`dram_rules.rules_api`](https://github.com/BortonWrightonLabs/dram-rules/blob/main/docs/python_api.md)
-interface to dram-rules. Use a DRAM checkout that supplies `CompiledRules.row_filter`
-in the Hook environment.
+interface to dram-rules. They need DRAM's `dev` from 73325c64 (DRAM#616) on, whose
+dram-rules has `CompiledRules.row_filter`: no DRAM release has it yet (the latest is
+`v2.0.0-beta47`).
 
 `dramv.config` also sets `--gene_caller pyrodigal_gv`, the viral databases, and the Refine
 options behind the heatmap (`--fasta_column contig`, `--viz_custom`, `--ecos none`,
@@ -66,8 +88,10 @@ DRAM publish (`ext.extra_columns`) and which needs VOGdb's `vog_annotations_late
 
 If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 `<contig>_<number>`, and the adapter matches geNomad's gene ids against those names.
-If two records assign different scoring categories to the same gene ID, the Hook
-stops and reports the conflicting gene and file.
+geNomad's tables don't say which genome a gene is in, so a geNomad gene name that two
+genomes share stops the Hook: `--rename` makes the names unique. The Hook also stops if
+two records give the same gene different scoring categories, or if `--dramv_genomad` has
+no `<sample>_genes.tsv`, naming the gene or the file.
 
 ## This Extension's data
 
@@ -98,7 +122,8 @@ PYTHONPATH=/path/to/DRAM/bin/rules/src pixi run --manifest-path /path/to/DRAM/pi
 Tests over a synthetic 12-gene contig: every flag fires on the gene meant to carry it,
 the scores are checked with and without geNomad input, `amg_summary.tsv`, `vMAG_stats.tsv`
 and the columns Refine reads are checked on the fixture and on a variant with two potential
-AMGs. The sheet tests evaluate the rules in memory and check that each match
+AMGs. Others check that columns the Hook doesn't add come back as written, that two
+genomes sharing gene names get what each gets alone, and that bad input stops the Hook. The sheet tests evaluate the rules in memory and check that each match
 and its eligibility come from the same gene.
 
 `tests/data/NC_001422.fasta` (phiX174) is there for an end-to-end run through DRAM, which
@@ -107,7 +132,9 @@ checks the plumbing, not the biology: phiX174 has no AMGs.
 ## Not done
 
 - No VirSorter `affi-contigs.tab` reader. DRAM v1's only input; this reads geNomad, as DRAM2-v does.
-- The geNomad adapter has no provirus offset join and no sample-prefix catalog mode. DRAM2-v has both.
+- The geNomad adapter matches gene IDs exactly. It lacks DRAM2-v's optional sample
+  prefixes for renamed catalogs and its fallback to overlapping coordinates on a
+  parent contig for trimmed proviruses. Unmatched records provide no scoring context.
 - `amg_summary.tsv` and `vMAG_stats.tsv` are published under `HOOKS/after_combine/amg_flags/`.
   `vMAG_stats.tsv` lacks v1's VirSorter category, circular and prophage columns, which v1 read
   from VirSorter's contig names.
@@ -118,5 +145,5 @@ checks the plumbing, not the biology: phiX174 has no AMGs.
   name differs from v1's.
 - The `T` flag reads only each gene's best Pfam hit, which is all DRAM keeps in `raw-annotations.tsv`: a
   transposase domain that isn't a gene's best hit is missed.
-- DRAM's E-value cut-offs are kept, where DRAM2-v uses a bit-score floor of 10 for every HMM
-  database. VOG hits, and so `V` flags, will be fewer here than in DRAM2-v's published results.
+- DRAM's E-value cutoffs and DRAM2-v's bit-score floor can also change which VOG
+  hits are available, independently of how the Hook handles secondary hits.
