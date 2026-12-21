@@ -66,6 +66,8 @@ DRAM publish (`ext.extra_columns`) and which needs VOGdb's `vog_annotations_late
 
 If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
 `<contig>_<number>`, and the adapter matches geNomad's gene ids against those names.
+If two records assign different scoring categories to the same gene ID, the Hook
+stops and reports the conflicting gene and file.
 
 ## This Extension's data
 

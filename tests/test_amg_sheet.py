@@ -8,7 +8,7 @@ from dram_rules.rules_api import CompiledRules, Hits
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
 
-from amg_flags import amg_ids
+from amg_flags import amg_entries
 
 SHEET = CompiledRules.from_rules(ROOT / "data" / "amg_heatmap.tsv")
 
@@ -43,6 +43,6 @@ def test_each_module_matches_any_of_its_metabolic_ids_on_one_potential_amg():
 
 
 def test_every_ec_number_in_the_data_has_its_prefix():
-    reported, _, _ = amg_ids(ROOT / "data" / "amg_database.tsv")
+    reported = set(amg_entries(ROOT / "data" / "amg_database.tsv")["gene_id"])
     for gene_id in SHEET.needed_features_raw | reported:
         assert not re.match(r"\d+\.\d", gene_id), gene_id

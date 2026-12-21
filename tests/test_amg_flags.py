@@ -78,10 +78,11 @@ def test_vmag_stats_of_the_fixture(tmp_path):
     # Gene 10's VOG is XhXrXs: its first code, Xh, counts; the other 11 have no VOG.
     assert contig["Viral genes with host benefits"] == "1"
     assert contig["Viral hypothetical genes"] == "11"
+    assert list(contig)[-2:] == ["Viral genes with host benefits", "Viral hypothetical genes"]
     assert float(contig["Possible Non-Viral Contig"]) == pytest.approx(1 / 12)
 
 
-def run_variant(tmp_path, edits, extra=()):
+def run_variant(tmp_path, edits, extra=(), genomad=DATA / "genomad"):
     """Run the Hook, with geNomad, on the fixture with `edits` ({gene number: {column: value}, or None to drop it})."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
@@ -101,7 +102,7 @@ def run_variant(tmp_path, edits, extra=()):
     out.mkdir()
     subprocess.run([
         sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(annotations), str(out),
-        str(ROOT / "data"), str(DATA / "genomad"),
+        str(ROOT / "data"), str(genomad),
     ], check=True)
     return out
 
@@ -118,6 +119,7 @@ def test_potential_amgs(tmp_path):
     summary = extras(out, "amg_summary.tsv")
     assert [(gene_number(r), r["gene_id"]) for r in summary] == [(3, ""), (4, "K00616")]
     assert summary[1]["gene_description"] == "talC; transaldolase"
+    assert summary[1]["amg_flags"] == "MKEF"
     (contig,) = extras(out, "vMAG_stats.tsv")
     assert contig["potential AMG count"] == "2"
     assert contig["Strand switches"] == "2"
@@ -207,3 +209,37 @@ def test_two_genomes_may_share_a_scaffold_name(tmp_path):
     assert all("T" in f for f in by_genome["viral_01"])
     assert not any("T" in f for f in by_genome["viral_02"])
     assert {r["contig"] for r in rows} == {"viral_01_contig_0001", "viral_02_contig_0001"}
+
+
+def test_database_entries_supply_flags_and_summary_ids(tmp_path):
+    out = run_variant(tmp_path, {**TWO_AMGS, 8: {"dbcan_id": "", "kegg_EC": "EC:1.1.1.363"},
+                                 10: {"kofam_id": "K00525"}})
+    flags = flags_of(out)
+    assert flags[8] == "MKE"
+    assert "N" in flags[10]
+    summary = extras(out, "amg_summary.tsv")
+    assert {r["gene_id"] for r in summary if gene_number(r) == 8} == {"EC:1.1.1.363"}
+    assert all(gene_number(r) != 10 for r in summary)
+
+
+def test_preserves_other_hooks_columns(tmp_path):
+    previous = {"_note": "kept", "_ids": "original", "_B": "earlier"}
+    out = run_variant(tmp_path, {3: previous})
+    with open(out / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    gene = next(r for r in rows if gene_number(r) == 3)
+    assert previous.items() <= gene.items()
+    assert gene["amg_flags"] == FLAGS[3]
+    assert "potential_amg" not in gene
+    assert {c for c in gene if c.startswith("_")} == set(previous)
+
+
+def test_conflicting_genomad_categories_stop_the_hook(tmp_path, capfd):
+    gene = "viral_01_contig_0001_2"
+    for name, marker in [("a", "x.VV"), ("b", "x.Vv"), ("c", "x.vv")]:
+        (tmp_path / f"{name}_genes.tsv").write_text(f"gene\tmarker\n{gene}\t{marker}\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        run_variant(tmp_path, {}, genomad=tmp_path)
+    error = capfd.readouterr().err
+    assert "conflicting geNomad categories" in error
+    assert gene in error and "c_genes.tsv" in error
