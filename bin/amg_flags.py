@@ -42,6 +42,7 @@ from dram_rules.rules_api import (
     id_columns,
     match_key,
     parse_ids,
+    split_on,
 )
 
 # VOGdb functional categories that make a gene viral (V): Xr replication, Xs virion
@@ -64,6 +65,18 @@ VOG_CATEGORY_NAMES = {
 }
 
 LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
+# raw-annotations.tsv columns the flags need, beyond DRAM's keys
+REQUIRED = ("query_id", "input_fasta", "scaffold", "gene_number", "scaffold_length",
+            "start_position", "stop_position", "strandedness")
+
+
+def read_tsv(path, **kwargs):
+    """Every column as text, so values the Hook passes through come back as written."""
+    return pl.read_csv(path, separator="\t", infer_schema=False, **kwargs)
+
+
+def number(column):
+    return pl.col(column).cast(pl.Int64)
 
 
 def gene_ids(annotations):
@@ -78,16 +91,15 @@ def gene_ids(annotations):
 
 
 def amg_entries(amg_database):
-    table = pl.read_csv(amg_database, separator="\t", infer_schema_length=10_000)
+    table = read_tsv(amg_database)
     fields = ("KO", "EC", "PFAM")
     return (
         table.unpivot(index=[c for c in table.columns if c not in fields],
                       on=fields, value_name="gene_id")
         .drop("variable")
-        .with_columns(pl.col("gene_id").cast(pl.Utf8).str.split(";"))
+        .with_columns(parse_ids("gene_id", split_on(";")))
         .explode("gene_id")
-        .with_columns(pl.col("gene_id").str.strip_chars())
-        .filter(pl.col("gene_id") != "")
+        .drop_nulls("gene_id")
         .rename({"gene": "gene_description"})
         .with_columns(_key=match_key(pl.col("gene_id")))
     )
@@ -102,9 +114,13 @@ def genomad_categories(genomad_dir):
     Extension meets CheckV-trimmed proviruses or a renamed multi-sample catalog.
     """
     categories = {}
-    for table in sorted(Path(genomad_dir).glob("*genes.tsv")):
-        genes = pl.read_csv(table, separator="\t", infer_schema_length=10_000,
-                            null_values=["NA", ""])
+    tables = sorted(Path(genomad_dir).glob("*genes.tsv"))
+    if not tables:
+        sys.exit(f"{genomad_dir}: no geNomad <sample>_genes.tsv files")
+    for table in tables:
+        genes = read_tsv(table, null_values=["NA", ""])
+        if "gene" not in genes.columns:
+            sys.exit(f"{table}: no gene column; is it geNomad's <sample>_genes.tsv?")
         for row in genes.iter_rows(named=True):
             gene = str(row.get("gene") or "").strip()
             if not gene:
@@ -167,7 +183,7 @@ def flags(annotations, data, genomad_dir, sheet, entries):
     # Refine's --fasta_column needs one column, so contig joins them back up.
     annotations = annotations.with_columns(
         contig=pl.concat_str("input_fasta", "scaffold", separator="_")
-    ).sort("contig", "start_position")
+    ).sort("contig", number("start_position"))
     df = gene_ids(annotations)
 
     def has(keys):
@@ -195,8 +211,8 @@ def flags(annotations, data, genomad_dir, sheet, entries):
     df = df.with_columns(
         _T=pl.col("is_transposon").any().over("contig"),
         _F=(
-            (pl.col("start_position") < LENGTH_FROM_END)
-            | (pl.col("stop_position") > pl.col("scaffold_length") - LENGTH_FROM_END)
+            (number("start_position") < LENGTH_FROM_END)
+            | (number("stop_position") > number("scaffold_length") - LENGTH_FROM_END)
         ).fill_null(False)
     )
     # B: three metabolic genes in a row on a contig, all three flagged.
@@ -279,10 +295,8 @@ def vmag_stats(df):
 
 
 def main(in_dir, out_dir, data_dir, genomad_dir=None):
-    annotations = pl.read_csv(
-        Path(in_dir) / "raw-annotations.tsv", separator="\t", infer_schema_length=10_000
-    )
-    missing = {"scaffold", "gene_number", "scaffold_length"} - set(annotations.columns)
+    annotations = read_tsv(Path(in_dir) / "raw-annotations.tsv")
+    missing = set(REQUIRED) - set(annotations.columns)
     if missing:
         sys.exit(f"raw-annotations.tsv has no {', '.join(sorted(missing))}, which the flags "
                  "need: run DRAM with --annotate and --input_fasta.")

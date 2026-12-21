@@ -243,3 +243,52 @@ def test_conflicting_genomad_categories_stop_the_hook(tmp_path, capfd):
     error = capfd.readouterr().err
     assert "conflicting geNomad categories" in error
     assert gene in error and "c_genes.tsv" in error
+
+
+def test_every_value_the_hook_does_not_add_is_kept_as_written(tmp_path):
+    texts = {"code": "000123", "kofam_evalue": "1E-5", "kofam_bitScore": "50.0", "note": "TRUE"}
+    edits = {n: {"scaffold": "00001", **(texts if n == 3 else dict.fromkeys(texts, ""))}
+             for n in range(1, 13)}
+    out = run_variant(tmp_path, edits)
+    with open(tmp_path / "IN" / "raw-annotations.tsv") as handle:
+        before = {r["query_id"]: r for r in csv.DictReader(handle, delimiter="\t")}
+    with open(out / "raw-annotations.tsv") as handle:
+        after = {r["query_id"]: r for r in csv.DictReader(handle, delimiter="\t")}
+    assert after.keys() == before.keys()
+    for gene, row in before.items():
+        assert row.items() <= after[gene].items(), gene
+
+
+def run_hook(in_dir, out, genomad=None):
+    command = [sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(in_dir), str(out),
+               str(ROOT / "data")]
+    return subprocess.run(command + ([str(genomad)] if genomad else []),
+                          capture_output=True, text=True)
+
+
+def test_missing_columns_are_named_together(tmp_path):
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    fields = [f for f in rows[0] if f not in ("scaffold_length", "gene_number")]
+    with open(tmp_path / "raw-annotations.tsv", "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fields, delimiter="\t", extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    result = run_hook(tmp_path, tmp_path)
+    assert result.returncode
+    assert "gene_number" in result.stderr and "scaffold_length" in result.stderr
+
+
+def test_a_genomad_folder_without_gene_tables_stops_the_hook(tmp_path):
+    empty = tmp_path / "genomad"
+    empty.mkdir()
+    result = run_hook(DATA / "annotations", tmp_path, genomad=empty)
+    assert result.returncode and str(empty) in result.stderr
+
+
+def test_a_genomad_table_without_a_gene_column_stops_the_hook(tmp_path):
+    (tmp_path / "x_genes.tsv").write_text("name\tmarker\ng\tx.VV\n")
+    out = tmp_path / "OUT"
+    out.mkdir()
+    result = run_hook(DATA / "annotations", out, genomad=tmp_path)
+    assert result.returncode and "x_genes.tsv" in result.stderr and "gene" in result.stderr
