@@ -4,6 +4,7 @@ Run it with DRAM's own environment and dram-rules (see the README).
 """
 
 import csv
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -82,7 +83,7 @@ def test_vmag_stats_of_the_fixture(tmp_path):
     assert float(contig["Possible Non-Viral Contig"]) == pytest.approx(1 / 12)
 
 
-def run_variant(tmp_path, edits, extra=(), genomad=DATA / "genomad"):
+def run_variant(tmp_path, edits, extra=(), genomad=DATA / "genomad", data=ROOT / "data"):
     """Run the Hook, with geNomad, on the fixture with `edits` ({gene number: {column: value}, or None to drop it})."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
@@ -102,7 +103,7 @@ def run_variant(tmp_path, edits, extra=(), genomad=DATA / "genomad"):
     out.mkdir()
     subprocess.run([
         sys.executable, str(ROOT / "bin" / "amg_flags.py"), str(annotations), str(out),
-        str(ROOT / "data"), *([str(genomad)] if genomad else []),
+        str(data), *([str(genomad)] if genomad else []),
     ], check=True)
     return out
 
@@ -124,6 +125,31 @@ def test_potential_amgs(tmp_path):
     assert contig["potential AMG count"] == "2"
     assert contig["Strand switches"] == "2"
     assert contig["Transposase present"] == "false"
+
+
+def potential_amgs(out):
+    with open(out / "raw-annotations.tsv") as handle:
+        return {gene_number(r) for r in csv.DictReader(handle, delimiter="\t")
+                if r["potential_amg"] == "true"}
+
+
+def test_the_potential_amg_column_is_what_the_reports_count(tmp_path):
+    out = run_variant(tmp_path, TWO_AMGS)
+    assert potential_amgs(out) == {3, 4}
+
+
+def test_editing_the_alias_changes_the_column_and_both_reports(tmp_path):
+    data = tmp_path / "data"
+    shutil.copytree(ROOT / "data", data)
+    sheet = data / "amg_heatmap.tsv"
+    sheet.write_text(sheet.read_text().replace("[APTN]", "[APTNK]", 1))
+
+    out = run_variant(tmp_path, TWO_AMGS, data=data)
+
+    assert potential_amgs(out) == {3}
+    assert [gene_number(r) for r in extras(out, "amg_summary.tsv")] == [3]
+    (contig,) = extras(out, "vMAG_stats.tsv")
+    assert contig["potential AMG count"] == "1"
 
 
 def test_the_columns_refine_reads(tmp_path):
@@ -230,7 +256,6 @@ def test_preserves_other_hooks_columns(tmp_path):
     gene = next(r for r in rows if gene_number(r) == 3)
     assert previous.items() <= gene.items()
     assert gene["amg_flags"] == FLAGS[3]
-    assert "potential_amg" not in gene
     assert {c for c in gene if c.startswith("_")} == set(previous)
 
 

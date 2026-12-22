@@ -2,11 +2,12 @@
 """DRAM-v's AMG flags, is_transposon and auxiliary_score, as a DRAM after_combine Hook.
 
 Run by DRAM as `amg_flags.py IN OUT DATA_DIR [GENOMAD_DIR]`, where IN holds
-raw-annotations.tsv. Writes OUT/raw-annotations.tsv with three columns added:
+raw-annotations.tsv. Writes OUT/raw-annotations.tsv with four columns added:
 
   is_transposon  the gene has one of flag_ids.tsv's T ids (transposon Pfams)
   amg_flags      M K E V A P T F B, in DRAM v1's order, then N
   auxiliary_score  1-5; how confidently the gene sits in viral sequence
+  potential_amg  the gene passes data/amg_heatmap.tsv's PotentialAMG alias
 
 The flag and score semantics are DRAM v1's (mag_annotator/annotate_vgfs.py, commit
 6cd68f9) by way of tpall's DRAM2-v (bin/dramv_flags.py, release dram2v-1.0), which
@@ -337,9 +338,9 @@ def main(in_dir, out_dir, data_dir, genomad_dir=None):
     sheet = CompiledRules.from_rules(data / "amg_heatmap.tsv")
     entries = amg_entries(data / "amg_database.tsv")
     out, ids = flags(annotations, data, genomad_dir, sheet, entries)
-    potential = sheet.row_filter("PotentialAMG", columns=out.columns)
+    out = out.with_columns(potential_amg=sheet.row_filter("PotentialAMG", columns=out.columns))
     out.write_csv(Path(out_dir) / "raw-annotations.tsv", separator="\t")
-    reports = out.with_columns(ids, potential_amg=potential)
+    reports = out.with_columns(ids)
     extras = Path(out_dir) / "extras"
     extras.mkdir(exist_ok=True)
     amg_summary(reports, entries).write_csv(extras / "amg_summary.tsv", separator="\t")
