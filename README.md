@@ -19,7 +19,7 @@ that lets `auxiliary_score` work without VirSorter. GPL-3.0, as DRAM and DRAM2-v
 
 ## What it does
 
-One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds five columns:
+One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds four columns:
 
 | Column | What it holds |
 | --- | --- |
@@ -27,7 +27,6 @@ One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds five column
 | `amg_flags` | `M` metabolic, `K` a reported AMG, `E` experimentally verified, `V` a viral replication or structure VOG, `A` a cell-entry CAZy, `P` a viral peptidase, `T` a transposon on the contig, `F` within 5 kb of a contig end, `B` three metabolic genes in a row, `N` an essential viral function |
 | `auxiliary_score` | 1-5: how confidently the gene sits in viral sequence, from what flanks it |
 | `potential_amg` | `true` if the gene passes the `PotentialAMG` alias in `data/amg_heatmap.tsv` |
-| `contig` | `<genome>_<scaffold>`: the gene's contig, which Refine reports by (`--fasta_column contig`) |
 
 `N` marks an essential viral function: an `amg_database.tsv` entry with
 `essential_viral_function` TRUE, after Martin et al. 2025. `N` itself doesn't make a gene
@@ -35,9 +34,9 @@ metabolic, but its entries are in `amg_database.tsv`, so today an `N` gene also 
 and so `M`. `N` keeps it out of the potential AMGs.
 
 A gene is its genome and `query_id`, as in DRAM: two genomes may have genes of the same
-name. DRAM's `scaffold` drops the genome's name, so `contig` joins the two. If two
-genome/scaffold pairs would join to the same name, such as (`A_B`, `C`) and (`A`, `B_C`),
-the Hook stops and names them.
+name. The Hook groups genes by DRAM's `contig` column (`<genome>_<scaffold>`, unique across
+genomes), which Refine also reports by (`--fasta_column contig`); DRAM stops a run where
+two contigs would get the same name.
 
 The Hook and Refine use [dram-rules](https://github.com/BortonWrightonLabs/dram-rules)
 to read and match gene IDs from each database's best hit. `is_transposon` also reads
@@ -79,9 +78,8 @@ nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
 
 `--visualize` is what draws the AMG heatmap; leave it out for the annotation columns alone.
 The Hook and its tests use only the public [`dram_rules.rules_api`](https://github.com/BortonWrightonLabs/dram-rules/blob/main/docs/python_api.md)
-interface to dram-rules. They need DRAM's `dev` from 73325c64 (DRAM#616) on, whose
-dram-rules has `CompiledRules.row_filter`: no DRAM release has it yet (the latest is
-`v2.0.0-beta47`).
+interface to dram-rules. They need DRAM 2.0.0-beta48 or later (DRAM's `dev` until it is
+released), for `CompiledRules.row_filter` and the `contig` column.
 
 `dramv.config` also sets `--gene_caller pyrodigal_gv`, the viral databases, and the Refine
 options behind the heatmap (`--fasta_column contig`, `--viz_custom`, `--ecos none`,
