@@ -19,13 +19,14 @@ that lets `auxiliary_score` work without VirSorter. GPL-3.0, as DRAM and DRAM2-v
 
 ## What it does
 
-One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds four columns:
+One `after_combine` Hook reads DRAM's `raw-annotations.tsv` and adds five columns:
 
 | Column | What it holds |
 | --- | --- |
 | `is_transposon` | The gene's Pfam hits are transposon families |
 | `amg_flags` | `M` metabolic, `K` a reported AMG, `E` experimentally verified, `V` a viral replication or structure VOG, `A` a cell-entry CAZy, `P` a viral peptidase, `T` a transposon on the contig, `F` within 5 kb of a contig end, `B` three metabolic genes in a row, `N` an essential viral function |
 | `auxiliary_score` | 1-5: how confidently the gene sits in viral sequence, from what flanks it |
+| `potential_amg` | `true` if the gene passes the `PotentialAMG` alias in `data/amg_heatmap.tsv` |
 | `contig` | `<genome>_<scaffold>`: the gene's contig, which Refine reports by (`--fasta_column contig`) |
 
 `N` marks an essential viral function: an `amg_database.tsv` entry with
@@ -106,9 +107,9 @@ no `<sample>_genes.tsv`, naming the gene or the file.
   the heatmap, the AMG summary and the per-contig counts. Change the criteria there
   and the Hook will use the same filter.
 
-Alternatively, `bin/amg_flags.py` could define eligibility and publish it as a
-`potential_amg` column in `raw-annotations.tsv`. The heatmap and both reports
-could then read that column directly.
+The `potential_amg` column is that alias's result, published so the potential AMGs
+can be filtered in `raw-annotations.tsv` without dram-rules. It isn't a second place to
+change the criteria: edit the alias.
 
 dram-rules supplies gene descriptions for derived summaries. The Hook's
 `amg_summary.tsv` still gets its descriptions from `data/amg_database.tsv`.
