@@ -44,6 +44,11 @@ def run(tmp_path, genomad):
         return list(csv.DictReader(handle, delimiter="\t"))
 
 
+def in_genome(row, genome):
+    """The fixture's row as another genome's, with the contig DRAM would give it."""
+    return {**row, "input_fasta": genome, "contig": f"{genome}_{row['scaffold']}"}
+
+
 def gene_number(row):
     return int(row["query_id"].rsplit("_", 1)[1])
 
@@ -239,7 +244,7 @@ def test_two_genomes_may_share_a_scaffold_name(tmp_path):
     """DRAM's scaffold column drops the genome prefix, so the contig is both columns:
     grouping on the scaffold alone would spread genome 1's transposon over genome 2."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
-        clean = [{**r, "input_fasta": "viral_02", "pfam_id": ""} for r in
+        clean = [{**in_genome(r, "viral_02"), "pfam_id": ""} for r in
                  csv.DictReader(handle, delimiter="\t")]
     out = run_variant(tmp_path, {}, extra=clean, genomad=None)
     with open(out / "raw-annotations.tsv") as handle:
@@ -308,14 +313,15 @@ def run_hook(in_dir, out, genomad=None):
 def test_missing_columns_are_named_together(tmp_path):
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
-    fields = [f for f in rows[0] if f not in ("scaffold_length", "gene_number")]
+    fields = [f for f in rows[0] if f not in ("scaffold_length", "gene_number", "contig")]
     with open(tmp_path / "raw-annotations.tsv", "w", newline="") as handle:
         writer = csv.DictWriter(handle, fields, delimiter="\t", extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
     result = run_hook(tmp_path, tmp_path)
     assert result.returncode
-    assert "gene_number" in result.stderr and "scaffold_length" in result.stderr
+    assert all(c in result.stderr for c in ("gene_number", "scaffold_length", "contig"))
+    assert "2.0.0-beta48" in result.stderr
 
 
 def test_a_genomad_folder_without_gene_tables_stops_the_hook(tmp_path):
@@ -344,7 +350,7 @@ def test_genomes_sharing_gene_names_get_what_each_gets_alone(tmp_path):
     genes 2, 6 and 11, the genes geNomad names: so its genes score differently from viral_01's."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
-    second = [{**r, **TWO_AMGS.get(gene_number(r), {}), "input_fasta": "viral_02"}
+    second = [{**in_genome(r, "viral_02"), **TWO_AMGS.get(gene_number(r), {})}
               for r in rows if gene_number(r) not in (2, 6, 11)]
     first_alone = run_variant(tmp_path / "a", {})
     second_alone = run_variant(tmp_path / "b", dict.fromkeys(range(1, 13)), extra=second)
@@ -361,7 +367,7 @@ def test_a_shared_gene_name_matched_in_one_genome_is_unmatched_in_the_other(tmp_
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
     renamed = {2: "viral_02_hallmark_a", 6: "viral_02_viral_like", 11: "viral_02_hallmark_b"}
-    second = [{**r, **TWO_AMGS.get(gene_number(r), {}), "input_fasta": "viral_02",
+    second = [{**in_genome(r, "viral_02"), **TWO_AMGS.get(gene_number(r), {}),
                "query_id": renamed.get(gene_number(r), r["query_id"])} for r in rows]
     second[3]["kofam_id"] = "K00370"
     genomad = pooled_genomad(tmp_path, f"{renamed[2]}\t0\t0\t1\tNA\n{renamed[11]}\t0\t0\t1\tNA\n"
@@ -387,7 +393,7 @@ def test_each_genomes_genomad_table_scores_only_its_genes(tmp_path):
     geNomad table calls only gene 6 viral-like, so its genes score unlike viral_01's."""
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
-    second = [{**r, **TWO_AMGS.get(gene_number(r), {}), "input_fasta": "viral_02"} for r in rows]
+    second = [{**in_genome(r, "viral_02"), **TWO_AMGS.get(gene_number(r), {})} for r in rows]
     own = tmp_path / "viral_02_only"
     own.mkdir()
     (own / "viral_02_genes.tsv").write_text(
@@ -410,7 +416,7 @@ def test_each_genomes_genomad_table_scores_only_its_genes(tmp_path):
 
 def test_a_genomad_gene_name_two_genomes_share_stops_the_hook(tmp_path, capfd):
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
-        second = [{**r, "input_fasta": "viral_02"} for r in csv.DictReader(handle, delimiter="\t")]
+        second = [in_genome(r, "viral_02") for r in csv.DictReader(handle, delimiter="\t")]
     with pytest.raises(subprocess.CalledProcessError):
         run_variant(tmp_path, {}, extra=second, genomad=pooled_genomad(tmp_path))
     error = capfd.readouterr().err
@@ -418,13 +424,11 @@ def test_a_genomad_gene_name_two_genomes_share_stops_the_hook(tmp_path, capfd):
     assert "--rename" in error
 
 
-def test_two_contigs_given_the_same_name_stop_the_hook(tmp_path, capfd):
-    """The contig column joins genome and scaffold: (A_B, C) and (A, B_C) both make A_B_C."""
-    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+def test_the_contig_is_drams_as_written(tmp_path):
+    """DRAM names the contig (and stops on two contigs given one name): the Hook groups by it."""
+    out = run_variant(tmp_path, dict.fromkeys(range(1, 13), {"contig": "as_dram_wrote_it"}),
+                      genomad=None)
+    with open(out / "raw-annotations.tsv") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
-    second = [{**r, "input_fasta": "A", "scaffold": "B_C"} for r in rows]
-    edits = {n: {"input_fasta": "A_B", "scaffold": "C"} for n in range(1, 13)}
-    with pytest.raises(subprocess.CalledProcessError):
-        run_variant(tmp_path, edits, extra=second, genomad=None)
-    error = capfd.readouterr().err
-    assert "A_B_C" in error and "(A, B_C)" in error and "(A_B, C)" in error
+    assert {r["contig"] for r in rows} == {"as_dram_wrote_it"}
+    assert [r["amg_flags"] for r in sorted(rows, key=gene_number)] == [FLAGS[n] for n in range(1, 13)]

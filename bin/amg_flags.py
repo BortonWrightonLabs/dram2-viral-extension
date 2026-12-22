@@ -24,10 +24,9 @@ Also writes, for DRAM to publish under HOOKS/after_combine/amg_flags/:
   extras/vMAG_stats.tsv   per contig: DRAM v1's vMAG_stats.tsv, without its VirSorter
                           category, circular and prophage columns, which v1 read from
                           VirSorter's contig names
-and one column for DRAM's own Refine, which draws DRAM v1's product.html as a heatmap
-from data/amg_heatmap.tsv (see the README):
 
-  contig         the gene's contig, with its genome's name, for --fasta_column
+Genes are grouped by DRAM's contig column, which DRAM's Refine also reports by when it
+draws DRAM v1's product.html as a heatmap from data/amg_heatmap.tsv (see the README).
 """
 
 import sys
@@ -73,7 +72,7 @@ VOG_CATEGORY_NAMES = {
 ALL_PFAM_HITS = "pfam_ids"
 LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
 # raw-annotations.tsv columns the flags need, beyond DRAM's keys
-REQUIRED = ("query_id", "input_fasta", "scaffold", "gene_number", "scaffold_length",
+REQUIRED = ("query_id", "input_fasta", "contig", "scaffold", "gene_number", "scaffold_length",
             "start_position", "stop_position", "strandedness")
 
 
@@ -206,24 +205,8 @@ def flags(annotations, data, genomad_dir, sheet, entries):
                  "and its table's name is no genome's: run geNomad on each genome's FASTA, "
                  "or DRAM with --rename and geNomad on the renamed contigs.")
 
-    # --rename prefixes a contig with its genome, and DRAM's scaffold column drops that
-    # prefix, so two genomes can share a scaffold name: the contig is (input_fasta, scaffold).
-    # Refine's --fasta_column needs one column, so contig joins them back up.
-    annotations = annotations.with_columns(
-        contig=pl.concat_str("input_fasta", "scaffold", separator="_")
-    ).sort("contig", number("start_position"))
-    # Once each name is one contig, grouping by the name is grouping by (genome, scaffold).
-    clashes = (
-        annotations.select("contig", "input_fasta", "scaffold").unique().drop_nulls("contig")
-        .filter(pl.len().over("contig") > 1)
-        .sort("contig", "input_fasta")
-    )
-    if clashes.height:
-        contig = clashes["contig"][0]
-        pairs = ", ".join(f"({g}, {s})" for _, g, s in clashes.filter(contig=contig).iter_rows())
-        sys.exit(f"Contigs {pairs} would all be named {contig}: the contig column, which "
-                 "Refine reports by, joins genome and scaffold with _. Rename the genomes "
-                 "or contigs so that no two pairs join to the same name.")
+    # DRAM's contig is unique across genomes, as scaffold is not (DRAM stops on a clash).
+    annotations = annotations.sort("contig", number("start_position"))
     df = gene_ids(annotations)
 
     def has(keys, ids=pl.col("_ids")):
@@ -348,7 +331,7 @@ def main(in_dir, out_dir, data_dir, genomad_dir=None):
     missing = set(REQUIRED) - set(annotations.columns)
     if missing:
         sys.exit(f"raw-annotations.tsv has no {', '.join(sorted(missing))}, which the flags "
-                 "need: run DRAM with --annotate and --input_fasta.")
+                 "need: run DRAM 2.0.0-beta48 or later with --annotate and --input_fasta.")
     if VOG_CATEGORY not in annotations.columns:
         if "vogdb_id" in annotations.columns:
             sys.exit(f"raw-annotations.tsv has VOG hits but no {VOG_CATEGORY}, which the V flag "
