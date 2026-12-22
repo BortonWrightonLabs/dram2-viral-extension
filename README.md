@@ -4,8 +4,10 @@ DRAM-v's per-gene AMG flags, `is_transposon` and `auxiliary_score`, as an Extens
 [DRAM](https://github.com/BortonWrightonLabs/DRAM): a config file and one script, with no
 fork of DRAM and no changes to it.
 
-A **proof of concept**, not a maintained tool. It exists to show that DRAM-v's work fits
-DRAM's extension points, so it can live and be developed outside the pipeline.
+> **Status: a showcase, not a maintained tool.** It exists to show that DRAM-v's work fits
+> DRAM's extension points, so it can live and be developed outside the pipeline. The DRAM
+> team doesn't maintain it and may not answer issues. It is looking for an owner: if you
+> want to take it on, say so in an issue.
 
 ## Credit
 
@@ -65,7 +67,7 @@ every Pfam hit in DRAM's `pfam_ids`, which DRAM publishes but doesn't parse.
 ## Running it
 
 ```bash
-nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
+nextflow run BortonWrightonLabs/DRAM -r v2.0.0-beta48 -c dramv.config \
     --input_fasta /path/to/contigs --outdir out --annotate --visualize \
     --dramv_dir /path/to/dram-v-extension \
     --dramv_genomad /path/to/genomad_gene_tables
@@ -78,8 +80,7 @@ nextflow run BortonWrightonLabs/DRAM -r dev -c dramv.config \
 
 `--visualize` is what draws the AMG heatmap; leave it out for the annotation columns alone.
 The Hook and its tests use only the public [`dram_rules.rules_api`](https://github.com/BortonWrightonLabs/dram-rules/blob/main/docs/python_api.md)
-interface to dram-rules. They need DRAM 2.0.0-beta48 or later (DRAM's `dev` until it is
-released), for `CompiledRules.row_filter` and the `contig` column.
+interface to dram-rules. They need DRAM 2.0.0-beta48 or later, for `CompiledRules.row_filter` and the `contig` column.
 
 `dramv.config` also sets `--gene_caller pyrodigal_gv`, the viral databases, and the Refine
 options behind the heatmap (`--fasta_column contig`, `--viz_custom`, `--ecos none`,
