@@ -40,7 +40,8 @@ genome/scaffold pairs would join to the same name, such as (`A_B`, `C`) and (`A`
 the Hook stops and names them.
 
 The Hook and Refine use [dram-rules](https://github.com/BortonWrightonLabs/dram-rules)
-to read and match gene IDs from each database's best hit.
+to read and match gene IDs from each database's best hit. `is_transposon` also reads
+every Pfam hit in DRAM's `pfam_ids`, which DRAM publishes but doesn't parse.
 
 ## Differences from tpall's DRAM2-v
 
@@ -58,6 +59,9 @@ to read and match gene IDs from each database's best hit.
   DRAM's best hit. DRAM2-v also checks secondary hits, so a gene with `Xr` or `Xs`
   only on a secondary hit loses `V` here. The Hook uses `V` for reporting only.
   It has no effect on the auxiliary score or potential AMG filter.
+- **Transposon Pfams.** Like DRAM v1, `is_transposon` and `T` read every Pfam hit, so a
+  transposase domain that isn't a gene's best hit still counts. DRAM2-v reads only the
+  best Pfam hit on DRAM2 output. `M` and the heatmap read only the best hit here too.
 
 ## Running it
 

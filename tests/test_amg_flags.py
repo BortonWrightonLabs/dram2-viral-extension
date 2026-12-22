@@ -181,6 +181,20 @@ def test_only_the_best_hit_counts(tmp_path):
     assert flags_of(out)[11] == "T"
 
 
+def test_a_transposon_pfam_that_is_not_the_best_hit_counts(tmp_path):
+    out = run_variant(tmp_path, {**TWO_AMGS, 7: {"pfam_id": "PF00001.1",
+                                                 "pfam_ids": "PF00001.1; PF00872.20"}})
+    with open(out / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    assert {gene_number(r) for r in rows if r["is_transposon"] == "true"} == {7}
+    assert all("T" in r["amg_flags"] for r in rows)
+
+
+def test_a_metabolic_pfam_that_is_not_the_best_hit_does_not_count(tmp_path):
+    out = run_variant(tmp_path, {11: {"pfam_ids": "PF00001.1; PF00504.2"}})
+    assert flags_of(out)[11] == "T"
+
+
 def test_a_gene_between_three_metabolic_ones_breaks_the_row(tmp_path):
     """Gene 5 is dropped from the annotations, so 3, 4 and 6 are neighbours only in the table."""
     out = run_variant(tmp_path, {5: None, 6: {"kofam_id": "K00374"}})
