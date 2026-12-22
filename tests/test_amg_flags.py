@@ -388,8 +388,9 @@ def test_each_genomes_genomad_table_scores_only_its_genes(tmp_path):
     both = run_variant(tmp_path / "both", {}, extra=second, genomad=genomad)
     assert by_gene(both, "raw-annotations.tsv") == sorted(
         by_gene(first_alone, "raw-annotations.tsv") + by_gene(second_alone, "raw-annotations.tsv"))
-    scores = {(r["input_fasta"], gene_number(r)): r["auxiliary_score"]
-              for r in csv.DictReader(open(both / "raw-annotations.tsv"), delimiter="\t")}
+    with open(both / "raw-annotations.tsv") as handle:
+        scores = {(r["input_fasta"], gene_number(r)): r["auxiliary_score"]
+                  for r in csv.DictReader(handle, delimiter="\t")}
     assert scores["viral_01", 7] == "1" and scores["viral_02", 7] == "4"
 
 
