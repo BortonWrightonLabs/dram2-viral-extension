@@ -31,6 +31,7 @@ from data/amg_heatmap.tsv (see the README):
 """
 
 import sys
+from collections import ChainMap
 from pathlib import Path
 
 import polars as pl
@@ -111,8 +112,13 @@ def amg_entries(amg_database):
     )
 
 
-def genomad_categories(genomad_dir):
-    """{gene: VirSorter category} from geNomad's <sample>_genes.tsv files.
+def genomad_categories(genomad_dir, genomes):
+    """{genome: {gene: VirSorter category}} from geNomad's <sample>_genes.tsv files.
+
+    geNomad names a table by its input FASTA, as DRAM names a genome, so a table whose
+    sample is in `genomes` names only that genome's genes. Any other table, such as one
+    geNomad run on every genome's contigs, is filed under None: its genes are matched by
+    name alone.
 
     A hallmark gene, by the virus_hallmark column or a .VV/.Vv marker, is '0'; a
     .vV/.vv marker is '1'; anything else is dropped. shortcut: no provirus offset
@@ -124,6 +130,8 @@ def genomad_categories(genomad_dir):
     if not tables:
         sys.exit(f"{genomad_dir}: no geNomad <sample>_genes.tsv files")
     for table in tables:
+        sample = table.name.removesuffix("genes.tsv").removesuffix("_")
+        own = categories.setdefault(sample if sample in genomes else None, {})
         genes = read_tsv(table, null_values=["NA", ""])
         if "gene" not in genes.columns:
             sys.exit(f"{table}: no gene column; is it geNomad's <sample>_genes.tsv?")
@@ -140,7 +148,7 @@ def genomad_categories(genomad_dir):
                 category = "1"
             else:
                 continue
-            if categories.setdefault(gene, category) != category:
+            if own.setdefault(gene, category) != category:
                 sys.exit(f"{table}: conflicting geNomad categories for gene {gene!r}")
     return categories
 
@@ -182,9 +190,11 @@ def flags(annotations, data, genomad_dir, sheet, entries):
         _key=match_key(pl.col("gene_id"))
     )
     by_flag = {flag: rows["_key"] for (flag,), rows in listed.group_by("flag")}
-    categories = genomad_categories(genomad_dir) if genomad_dir else {}
+    genomes = set(annotations["input_fasta"])
+    categories = genomad_categories(genomad_dir, genomes) if genomad_dir else {}
+    pooled = categories.get(None, {})
     ambiguous = (
-        annotations.filter(pl.col("query_id").is_in(list(categories)))
+        annotations.filter(pl.col("query_id").is_in(list(pooled)))
         .group_by("query_id").agg(pl.col("input_fasta").unique().sort())
         .filter(pl.col("input_fasta").list.len() > 1)
         .sort("query_id")
@@ -193,8 +203,8 @@ def flags(annotations, data, genomad_dir, sheet, entries):
         gene, genomes = ambiguous.row(0)
         more = f" (and {ambiguous.height - 1} more genes)" if ambiguous.height > 1 else ""
         sys.exit(f"geNomad gene {gene!r} names a gene in each of {', '.join(genomes)}{more}, "
-                 "and geNomad's tables don't say which genome: run DRAM with --rename, "
-                 "and geNomad on the renamed contigs.")
+                 "and its table's name is no genome's: run geNomad on each genome's FASTA, "
+                 "or DRAM with --rename and geNomad on the renamed contigs.")
 
     # --rename prefixes a contig with its genome, and DRAM's scaffold column drops that
     # prefix, so two genomes can share a scaffold name: the contig is (input_fasta, scaffold).
@@ -270,7 +280,8 @@ def flags(annotations, data, genomad_dir, sheet, entries):
     # By contig and gene: two genomes may share a gene name, and the contig holds the genome.
     scores = {}
     for (contig,), genes in df.group_by("contig", maintain_order=True):
-        for gene, score in auxiliary_scores(genes["query_id"].to_list(), categories).items():
+        own = ChainMap(categories.get(genes["input_fasta"][0], {}), pooled)
+        for gene, score in auxiliary_scores(genes["query_id"].to_list(), own).items():
             scores[contig, gene] = score
     df = df.with_columns(auxiliary_score=pl.Series(
         [scores[key] for key in df.select("contig", "query_id").iter_rows()], dtype=pl.Int64

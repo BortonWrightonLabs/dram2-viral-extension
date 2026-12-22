@@ -91,12 +91,17 @@ DRAM publish (`ext.extra_columns`) and which needs VOGdb's `vog_annotations_late
 `--vog_list`. The `F` flag reads contig lengths from `raw-annotations.tsv`'s `scaffold_length`, which DRAM writes with
 `--annotate` and `--input_fasta`.
 
-If `--rename` is used, run geNomad on the **renamed** contigs: DRAM names a gene
+Run geNomad on each genome's FASTA, the files given to DRAM. DRAM names a gene
 `<contig>_<number>`, and the adapter matches geNomad's gene ids against those names.
-geNomad's tables don't say which genome a gene is in, so a geNomad gene name that two
-genomes share stops the Hook: `--rename` makes the names unique. The Hook also stops if
-two records give the same gene different scoring categories, or if `--dramv_genomad` has
-no `<sample>_genes.tsv`, naming the gene or the file.
+geNomad names its table `<sample>_genes.tsv` after the FASTA, as DRAM names the genome,
+so a table whose sample is a genome scores only that genome's genes, and genomes may
+share gene names. If `--rename` is used, run geNomad on the **renamed** contigs.
+
+A table whose sample is no genome's, such as one geNomad run on all genomes' contigs
+together, is matched by gene name alone. A gene name in it that two genomes share stops
+the Hook: run geNomad per genome, or use `--rename` to make the names unique. The Hook
+also stops if the tables give a gene different scoring categories, or if
+`--dramv_genomad` has no `<sample>_genes.tsv`, naming the gene or the file.
 
 ## This Extension's data
 

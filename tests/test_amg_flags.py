@@ -364,12 +364,8 @@ def test_a_shared_gene_name_matched_in_one_genome_is_unmatched_in_the_other(tmp_
     second = [{**r, **TWO_AMGS.get(gene_number(r), {}), "input_fasta": "viral_02",
                "query_id": renamed.get(gene_number(r), r["query_id"])} for r in rows]
     second[3]["kofam_id"] = "K00370"
-    genomad = tmp_path / "genomad"
-    genomad.mkdir()
-    table = (DATA / "genomad" / "viral_01_genes.tsv").read_text()
-    (genomad / "viral_01_genes.tsv").write_text(
-        table + f"{renamed[2]}\t0\t0\t1\tNA\n{renamed[11]}\t0\t0\t1\tNA\n"
-        f"{renamed[6]}\t0\t0\t0\tVOG0001.vv\n")
+    genomad = pooled_genomad(tmp_path, f"{renamed[2]}\t0\t0\t1\tNA\n{renamed[11]}\t0\t0\t1\tNA\n"
+                                       f"{renamed[6]}\t0\t0\t0\tVOG0001.vv\n")
     out = run_variant(tmp_path, TWO_AMGS, extra=second, genomad=genomad)
     summary = {(r["input_fasta"], gene_number(r), r["gene_id"])
                for r in extras(out, "amg_summary.tsv")}
@@ -377,11 +373,46 @@ def test_a_shared_gene_name_matched_in_one_genome_is_unmatched_in_the_other(tmp_
                        ("viral_02", 3, ""), ("viral_02", 4, "")}
 
 
+def pooled_genomad(tmp_path, extra_lines=""):
+    """The fixture's geNomad table under a name that is no genome's, as from one geNomad run on all genomes."""
+    genomad = tmp_path / "genomad"
+    genomad.mkdir(parents=True)
+    table = (DATA / "genomad" / "viral_01_genes.tsv").read_text()
+    (genomad / "catalog_genes.tsv").write_text(table + extra_lines)
+    return genomad
+
+
+def test_each_genomes_genomad_table_scores_only_its_genes(tmp_path):
+    """viral_02 is the fixture with TWO_AMGS's hits under the same gene names; its own
+    geNomad table calls only gene 6 viral-like, so its genes score unlike viral_01's."""
+    with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    second = [{**r, **TWO_AMGS.get(gene_number(r), {}), "input_fasta": "viral_02"} for r in rows]
+    own = tmp_path / "viral_02_only"
+    own.mkdir()
+    (own / "viral_02_genes.tsv").write_text(
+        "gene\tstart\tend\tvirus_hallmark\tmarker\nviral_01_contig_0001_6\t4501\t5301\t0\tVOG0001.vv\n")
+    genomad = tmp_path / "genomad"
+    genomad.mkdir()
+    shutil.copy(DATA / "genomad" / "viral_01_genes.tsv", genomad)
+    shutil.copy(own / "viral_02_genes.tsv", genomad)
+    first_alone = run_variant(tmp_path / "a", {})
+    second_alone = run_variant(tmp_path / "b", dict.fromkeys(range(1, 13)), extra=second,
+                               genomad=own)
+    both = run_variant(tmp_path / "both", {}, extra=second, genomad=genomad)
+    assert by_gene(both, "raw-annotations.tsv") == sorted(
+        by_gene(first_alone, "raw-annotations.tsv") + by_gene(second_alone, "raw-annotations.tsv"))
+    with open(both / "raw-annotations.tsv") as handle:
+        scores = {(r["input_fasta"], gene_number(r)): r["auxiliary_score"]
+                  for r in csv.DictReader(handle, delimiter="\t")}
+    assert scores["viral_01", 7] == "1" and scores["viral_02", 7] == "4"
+
+
 def test_a_genomad_gene_name_two_genomes_share_stops_the_hook(tmp_path, capfd):
     with open(DATA / "annotations" / "raw-annotations.tsv") as handle:
         second = [{**r, "input_fasta": "viral_02"} for r in csv.DictReader(handle, delimiter="\t")]
     with pytest.raises(subprocess.CalledProcessError):
-        run_variant(tmp_path, {}, extra=second)
+        run_variant(tmp_path, {}, extra=second, genomad=pooled_genomad(tmp_path))
     error = capfd.readouterr().err
     assert "'viral_01_contig_0001_11' names a gene in each of viral_01, viral_02" in error
     assert "--rename" in error
