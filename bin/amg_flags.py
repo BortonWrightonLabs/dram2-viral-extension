@@ -4,7 +4,8 @@
 Run by DRAM as `amg_flags.py IN OUT DATA_DIR [GENOMAD_DIR]`, where IN holds
 raw-annotations.tsv. Writes OUT/raw-annotations.tsv with four columns added:
 
-  is_transposon  the gene has one of flag_ids.tsv's T ids (transposon Pfams)
+  is_transposon  the gene has one of flag_ids.tsv's T ids (transposon Pfams) in its
+                 best hits or any of its Pfam hits
   amg_flags      M K E V A P T F B, in DRAM v1's order, then N
   auxiliary_score  1-5; how confidently the gene sits in viral sequence
   potential_amg  the gene passes data/amg_heatmap.tsv's PotentialAMG alias
@@ -40,6 +41,7 @@ from dram_rules.rules_api import (
     Rows,
     RuleError,
     cluster,
+    find_all,
     id_columns,
     match_key,
     parse_ids,
@@ -65,6 +67,9 @@ VOG_CATEGORY_NAMES = {
     "Xu": "Viral genes with unknown function", "Xx": "Viral hypothetical genes",
 }
 
+# Every significant Pfam hit, which DRAM publishes but doesn't parse: T reads them all,
+# as DRAM v1 did, since any domain can mark a transposase.
+ALL_PFAM_HITS = "pfam_ids"
 LENGTH_FROM_END = 5000  # F flag: this close to either end of its contig
 # raw-annotations.tsv columns the flags need, beyond DRAM's keys
 REQUIRED = ("query_id", "input_fasta", "scaffold", "gene_number", "scaffold_length",
@@ -211,8 +216,13 @@ def flags(annotations, data, genomad_dir, sheet, entries):
                  "or contigs so that no two pairs join to the same name.")
     df = gene_ids(annotations)
 
-    def has(keys):
-        return pl.col("_ids").list.eval(pl.element().is_in(keys.implode())).list.any()
+    def has(keys, ids=pl.col("_ids")):
+        return ids.list.eval(pl.element().is_in(keys.implode())).list.any()
+
+    all_pfams = (
+        parse_ids(ALL_PFAM_HITS, find_all(r"PF\d{5}")) if ALL_PFAM_HITS in df.columns
+        else pl.lit([], dtype=pl.List(pl.String))
+    )
 
     def flagged(column):
         if column not in entries.columns:
@@ -229,7 +239,7 @@ def flags(annotations, data, genomad_dir, sheet, entries):
         _A=has(by_flag["A"]),
         _P=has(by_flag["P"]),
         _N=flagged("essential_viral_function"),
-        is_transposon=has(by_flag["T"]),
+        is_transposon=has(by_flag["T"]) | has(by_flag["T"], all_pfams.list.eval(match_key(pl.element()))),
     )
     df = df.with_columns(_M=pl.col("_M") | pl.col("_K"))  # a reported AMG is metabolic
     # T: a transposon anywhere on the contig. F: within LENGTH_FROM_END of either end.
